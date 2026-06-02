@@ -10,8 +10,11 @@ This file can also be imported as a module and contains the following function:
     * run_experiment - runs one experiments given its arguments
 """
 import random
+import csv
+import numpy as np
 
 import Carbon
+from incentive import IncentiveConfig, participation_gini
 from utils.utils import *
 from utils.constants import *
 from utils.args import *
@@ -40,7 +43,7 @@ def init_clients(args_, root_path, logs_root):
     clients_ = []
     for task_id, (train_iterator, val_iterator, test_iterator) in \
             enumerate(tqdm(zip(train_iterators, val_iterators, test_iterators), total=len(train_iterators))):
-        if len(clients_) >= 200:
+        if len(clients_) >= args_.max_clients:
             print(len(clients_))
             break
         if train_iterator is None or test_iterator is None:
@@ -79,7 +82,7 @@ def init_clients(args_, root_path, logs_root):
             green = 1,
             energyClient= 65,
             carbonIntensity = 0,
-            clientID = 0,
+            clientID = task_id + 1,
             #carbonIntensity = random.choice([0.01, 0.1 , 1 , 10 , 100 ,1000]),
         )
         # here we send value k to the client, and a function attributes a random maximum capability, based on this
@@ -91,10 +94,177 @@ def init_clients(args_, root_path, logs_root):
     return clients_
 
 
+def _labels_from_dataset(dataset):
+    if hasattr(dataset, "targets"):
+        targets = dataset.targets
+        if hasattr(targets, "detach"):
+            targets = targets.detach().cpu().numpy()
+        return np.asarray(targets).reshape(-1)
+    if hasattr(dataset, "data"):
+        labels = []
+        for item in dataset.data:
+            if isinstance(item, (list, tuple)) and len(item) > 1:
+                labels.append(item[1])
+        if labels:
+            return np.asarray(labels).reshape(-1)
+    return np.asarray([])
+
+
+def _label_entropy(dataset):
+    labels = _labels_from_dataset(dataset)
+    if labels.size == 0:
+        return 0.0
+    _, counts = np.unique(labels, return_counts=True)
+    probabilities = counts / counts.sum()
+    entropy = -np.sum(probabilities * np.log(probabilities + 1e-12))
+    return float(entropy)
+
+
+def _normalize(values):
+    values = np.asarray(values, dtype=float)
+    if values.size == 0:
+        return values
+    span = values.max() - values.min()
+    if span <= 1e-12:
+        return np.ones_like(values)
+    return (values - values.min()) / (span + 1e-12)
+
+
+def build_incentive_config(args_):
+    mechanism = args_.mechanism or args_.method
+    if mechanism == "Fjord":
+        mechanism = "FjORD"
+    return IncentiveConfig(
+        mechanism=mechanism,
+        alpha=args_.incentive_alpha,
+        beta=args_.incentive_beta,
+        gamma=args_.incentive_gamma,
+        round_budget=args_.round_budget,
+        total_budget=args_.total_budget,
+        p_min=args_.p_min,
+        p_max=args_.p_max,
+        payment_base=args_.payment_base,
+        carbon_mode=args_.carbon_mode,
+        cost_mode=args_.cost_mode,
+        availability_mode=args_.availability_mode,
+        selection_rule=args_.selection_rule,
+        ablation=args_.ablation,
+        model_size=args_.model_size,
+        upload_rate=args_.upload_rate,
+        download_rate=args_.download_rate,
+    )
+
+
+def configure_clients_for_incentives(clients, config, seed):
+    rng = random.Random(seed)
+    carbon_profiles = [
+        ("low", 0.15),
+        ("middle", 0.47),
+        ("high", 0.895),
+    ]
+    cost_profiles = [0.2, 0.6, 1.0]
+    availability_profiles = [0.9, 0.6, 0.3]
+    upload_profiles = [20.0, 41.0, 80.0]
+    download_profiles = [5.0, 10.0, 20.0]
+
+    sample_counts = [client.n_train_samples for client in clients]
+    entropies = [_label_entropy(client.train_iterator.dataset) for client in clients]
+    normalized_samples = _normalize(sample_counts)
+    normalized_entropies = _normalize(entropies)
+
+    for idx, client in enumerate(clients):
+        profile_idx = idx % len(carbon_profiles)
+        carbon_group, base_carbon = carbon_profiles[profile_idx]
+        data_value = 0.5 + 0.5 * (
+            0.6 * normalized_samples[idx] + 0.4 * normalized_entropies[idx]
+        )
+        if config.cost_mode == "uniform":
+            private_cost = rng.uniform(0.2, 1.0)
+        else:
+            private_cost = cost_profiles[idx % len(cost_profiles)]
+        if config.availability_mode == "uniform":
+            online_probability = rng.uniform(0.3, 0.9)
+        else:
+            online_probability = availability_profiles[idx % len(availability_profiles)]
+        client.configure_dynamic_profile(
+            mechanism=config.mechanism,
+            alpha=config.alpha,
+            beta=config.beta,
+            p_min=config.p_min,
+            p_max=config.p_max,
+            private_cost=private_cost,
+            data_value=float(data_value),
+            base_carbon_intensity=base_carbon,
+            carbon_group=carbon_group,
+            online_probability=online_probability,
+            upload_rate=upload_profiles[idx % len(upload_profiles)],
+            download_rate=download_profiles[idx % len(download_profiles)],
+            no_data_reward=config.no_data_reward,
+            no_carbon_penalty=config.no_carbon_penalty,
+            fixed_model_size=config.fixed_model_size,
+            fixed_carbon=config.fixed_carbon,
+        )
+
+
+def _write_csv(path, fieldnames, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _summarize_run(args_, config, global_rows, client_rows, clients):
+    if not global_rows:
+        return {}
+    final = global_rows[-1]
+    final_accuracy = final.get("accuracy", 0.0)
+    total_carbon = sum(row.get("total_carbon", 0.0) for row in global_rows)
+    total_payment = sum(row.get("total_payment", 0.0) for row in global_rows)
+    target_round = ""
+    target_carbon = ""
+    if args_.target_accuracy > 0:
+        cumulative_carbon = 0.0
+        for row in global_rows:
+            cumulative_carbon += row.get("total_carbon", 0.0)
+            if row.get("accuracy", 0.0) >= args_.target_accuracy:
+                target_round = row["round"]
+                target_carbon = cumulative_carbon
+                break
+    selected_counts = [client.selected_count for client in clients]
+    group_counts = {}
+    for client in clients:
+        group_counts.setdefault(client.carbon_group, []).append(client.selected_count)
+    min_group_participation = min(
+        [min(values) for values in group_counts.values() if values] or [0]
+    )
+    return {
+        "mechanism": config.mechanism,
+        "dataset": args_.experiment,
+        "seed": args_.seed,
+        "final_accuracy": final_accuracy,
+        "final_loss": final.get("loss", 0.0),
+        "total_carbon": total_carbon,
+        "carbon_per_accuracy": total_carbon / max(final_accuracy, 1e-12),
+        "total_payment": total_payment,
+        "mean_client_utility": np.mean([client.total_utility for client in clients]) if clients else 0.0,
+        "platform_utility": sum(row.get("platform_utility", 0.0) for row in global_rows),
+        "social_welfare": sum(row.get("social_welfare", 0.0) for row in global_rows),
+        "participation_gini": participation_gini(selected_counts),
+        "min_group_participation": min_group_participation,
+        "target_accuracy": args_.target_accuracy,
+        "target_round": target_round,
+        "target_carbon": target_carbon,
+    }
+
+
 def run_experiment(args_):
     torch.manual_seed(args_.seed)
+    random.seed(args_.seed)
+    np.random.seed(args_.seed)
 
     data_dir = get_data_dir(args_.experiment)
+    incentive_config = build_incentive_config(args_)
 
     if "logs_root" in args_:
         logs_root = args_.logs_root
@@ -107,23 +277,8 @@ def run_experiment(args_):
         root_path=os.path.join(data_dir, "train"),
         logs_root=os.path.join(logs_root, "train")
     )
+    configure_clients_for_incentives(clients, incentive_config, args_.seed)
 
-    modearr = []
-    intensityCountry = [15, 47, 155, 236, 441, 895]
-    for nummode in range(len(clients) % len(intensityCountry)):
-        modearr.append(random.choice(intensityCountry))
-
-    arrintesity = [15, 47, 155, 236, 441, 895] * int(len(clients) / len(intensityCountry)) + modearr
-    random.shuffle(arrintesity)
-    sumscale=0
-    numclient = 0
-    for c in clients:
-        c.carbonIntensity = arrintesity[numclient]
-        print(c.selectgreen_p())
-        sumscale = sumscale+c.selectgreen_p()
-        numclient= numclient +1
-        c.clientID = numclient
-    print(sumscale/len(clients))
     print("==> Test Clients initialization..")
     test_clients = init_clients(
         args_,
@@ -176,82 +331,73 @@ def run_experiment(args_):
             test_clients=test_clients,
             verbose=args_.verbose,
             seed=args_.seed,
-            k=args.k
+            k=args_.k,
+            incentive_config=incentive_config
         )
-    tr_acc, tr_round ,test_acc, test_round, times , ps  , carbonEmmited= [], [], [], [], [], [] , []
+    tr_acc, tr_round ,test_acc, test_round, carbonEmmited= [], [], [], [], []
+    global_rows, client_rows = [], []
     print("Training..")
-    # just a progress bar
     pbar = tqdm(total=args_.n_rounds)
-    current_round = 0
-    totalcommunicationEnergy , totalcomputationEnergy , totalEnergy = 0 , 0 , 0
-    acc = 0
+    last_accuracy = 0.0
 
-    modeProject = 1
-
-    while current_round <= args_.n_rounds:
-
-       # if(current_round > 100):
-        #    for c in clients:
-        #        c.green = -3
-        if(current_round == 0):
-            aggregator.sampling_rate = 0.1
-
-        else:
-            aggregator.sampling_rate = 0.1
-            #for c in clients:
-             #c.green = -1
+    for _ in range(args_.n_rounds):
         torch.cuda.empty_cache()
-        if ( modeProject == 0):
-            tr_1, tr_2 ,testa, testr = aggregator.mix()
-            if (len(testa) > 0):
-                acc = testa[0]
-                tr_acc.append(tr_1[0])
-                tr_round.append(tr_2[0])
-                test_acc.append(testa[0])
-                test_round.append(testr[0])
-                carbonEmmited.append(totalEnergy)
-            if aggregator.c_round != current_round:
-                pbar.update(1)
-                current_round = aggregator.c_round
+        tr_1, tr_2, testa, testr, _, _, _, _, _ = aggregator.mix()
+        if len(testa) > 0:
+            tr_acc.append(tr_1[0])
+            tr_round.append(tr_2[0])
+            test_acc.append(testa[0])
+            test_round.append(testr[0])
+            last_accuracy = float(testa[0])
+        round_record = dict(aggregator.round_global_record)
+        round_record.update({
+            "mechanism": incentive_config.mechanism,
+            "dataset": args_.experiment,
+            "seed": args_.seed,
+            "accuracy": last_accuracy,
+            "loss": "",
+        })
+        global_rows.append(round_record)
+        for row in aggregator.round_client_records:
+            client_row = dict(row)
+            client_row.update({
+                "mechanism": incentive_config.mechanism,
+                "dataset": args_.experiment,
+                "seed": args_.seed,
+            })
+            client_rows.append(client_row)
+        carbonEmmited.append(round_record.get("total_carbon", 0.0))
+        pbar.update(1)
+    pbar.close()
 
-        if (modeProject == 1):
-            print(current_round)
-            tr_1, tr_2, testa, testr, time, p, energyC, carbon , clusters = aggregator.mix()
-            #print(clusters)
-            if(len(testa) > 0):
-                acc = testa[0]
-                tr_acc.append(tr_1[0])
-                tr_round.append(tr_2[0])
-                test_acc.append(testa[0])
-                test_round.append(testr[0])
-                carbonEmmited.append(totalEnergy)
-
-            print(carbon)
-            print(p)
-
-            if(totalEnergy < 1000):
-                comuEng, compEng = Carbon.carbonEmission(8 , 41 , 10 , 4 , 10 , aggregator.n_clients_per_round, 1, 2000 , 6000 , 2 , p , energyC , carbon)
-                totalcommunicationEnergy += comuEng
-                totalcomputationEnergy += compEng
-
-                totalEnergy = (totalcomputationEnergy + totalcommunicationEnergy)/(3.6*1000000)
-                print(totalEnergy , totalcommunicationEnergy , totalcomputationEnergy)
-
-            else:
-                break
-
-
-            if aggregator.c_round != current_round:
-                pbar.update(1)
-                current_round = aggregator.c_round
-    if (modeProject == 1) :
-        totalEnergy = (totalcomputationEnergy + totalcommunicationEnergy)/(3.6*1000000)
-        print(totalEnergy , totalcommunicationEnergy , totalcomputationEnergy)
-        print(carbon)
     if "save_path" in args_:
         save_root = os.path.join(args_.save_path)
         os.makedirs(save_root, exist_ok=True)
         aggregator.save_state(save_root)
+
+    result_id = f"{args_.experiment}_{incentive_config.mechanism}_seed{args_.seed}"
+    result_dir = os.path.join(args_.results_root, result_id)
+    global_fields = [
+        "round", "mechanism", "dataset", "seed", "accuracy", "loss", "total_carbon",
+        "computation_carbon", "communication_carbon", "total_payment", "platform_utility",
+        "social_welfare", "budget_used", "participation_gini", "selected_clients"
+    ]
+    client_fields = [
+        "round", "mechanism", "dataset", "seed", "client_id", "selected", "available",
+        "group", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon",
+        "communication_carbon", "computation_carbon", "green_score", "fairness_bonus",
+        "selected_count"
+    ]
+    summary_fields = [
+        "mechanism", "dataset", "seed", "final_accuracy", "final_loss", "total_carbon",
+        "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
+        "social_welfare", "participation_gini", "min_group_participation",
+        "target_accuracy", "target_round", "target_carbon"
+    ]
+    _write_csv(os.path.join(result_dir, "global_rounds.csv"), global_fields, global_rows)
+    _write_csv(os.path.join(result_dir, "client_rounds.csv"), client_fields, client_rows)
+    _write_csv(os.path.join(result_dir, "summary.csv"), summary_fields, [_summarize_run(args_, incentive_config, global_rows, client_rows, clients)])
+
     return tr_acc, tr_round, test_acc, test_round, carbonEmmited
 
 if __name__ == "__main__":
@@ -266,29 +412,4 @@ if __name__ == "__main__":
     print(test_acc)
     print(test_round)
     print(carbonEmmited)
-
-
-
-    import csv
-    k = 0
-    # field names
-    fields = ['Rounds', 'Test Accuracy', 'cost']
-    rows = []
-    # raw_data rows of csv file
-    for i in range(len(test_round)):
-        rows.append([test_round[i], test_acc[i], carbonEmmited[i]])
-
-    # name of csv file
-    filename = "Journal_results/Emnist_E=1_alpha=1_feq1_real_m=1_sd=0_gc=2_kc=n_b=n.csv"
-
-    # writing to csv file
-    with open(filename, 'w') as csvfile:
-        # creating a csv writer object
-        csvwriter = csv.writer(csvfile)
-
-        # writing the fields
-        csvwriter.writerow(fields)
-
-        # writing the raw_data rows
-        csvwriter.writerows(rows)
 

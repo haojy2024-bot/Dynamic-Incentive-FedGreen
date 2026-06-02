@@ -421,6 +421,7 @@ def get_aggregator(
         test_clients,
         verbose,
         k,
+        incentive_config=None,
         seed=None
 
 ):
@@ -482,7 +483,8 @@ def get_aggregator(
             sampling_rate=sampling_rate,
             verbose=verbose,
             seed=seed,
-            k=k #dropout uniform parameter for building set of dropout rates
+            k=k, #dropout uniform parameter for building set of dropout rates
+            incentive_config=incentive_config
         )
     elif aggregator_type == "personalized":
         return PersonalizedAggregator(

@@ -186,6 +186,126 @@ def parse_args(args_list=None):
         type=int,
         default=5
     )
+    parser.add_argument(
+        "--mechanism",
+        help="Dynamic incentive mechanism to run; defaults to method when omitted",
+        type=str,
+        default=None
+    )
+    parser.add_argument(
+        "--incentive_alpha",
+        help="data contribution reward coefficient alpha",
+        type=float,
+        default=1.0
+    )
+    parser.add_argument(
+        "--incentive_beta",
+        help="dynamic carbon penalty coefficient beta",
+        type=float,
+        default=0.5
+    )
+    parser.add_argument(
+        "--incentive_gamma",
+        help="fairness compensation coefficient gamma",
+        type=float,
+        default=0.0
+    )
+    parser.add_argument(
+        "--round_budget",
+        help="per-round payment budget",
+        type=float,
+        default=100.0
+    )
+    parser.add_argument(
+        "--total_budget",
+        help="total payment budget",
+        type=float,
+        default=10000.0
+    )
+    parser.add_argument(
+        "--payment_base",
+        help="fixed participation subsidy",
+        type=float,
+        default=0.0
+    )
+    parser.add_argument(
+        "--p_min",
+        help="minimum model-size/training-strength ratio",
+        type=float,
+        default=0.2
+    )
+    parser.add_argument(
+        "--p_max",
+        help="maximum model-size/training-strength ratio",
+        type=float,
+        default=1.0
+    )
+    parser.add_argument(
+        "--carbon_mode",
+        help="carbon intensity mode: periodic, uniform, or fixed",
+        type=str,
+        default="periodic"
+    )
+    parser.add_argument(
+        "--cost_mode",
+        help="private-cost heterogeneity mode",
+        type=str,
+        default="grouped"
+    )
+    parser.add_argument(
+        "--availability_mode",
+        help="availability heterogeneity mode",
+        type=str,
+        default="grouped"
+    )
+    parser.add_argument(
+        "--selection_rule",
+        help="client selection rule: rank or probability",
+        type=str,
+        default="rank"
+    )
+    parser.add_argument(
+        "--ablation",
+        help="ablation: none, no_carbon_penalty, no_data_reward, no_individual_rationality, no_fairness, fixed_model_size, fixed_carbon",
+        type=str,
+        default="none"
+    )
+    parser.add_argument(
+        "--results_root",
+        help="root path for dynamic incentive CSV results",
+        type=str,
+        default="experiment_results"
+    )
+    parser.add_argument(
+        "--target_accuracy",
+        help="target accuracy used for summary carbon-to-target metrics",
+        type=float,
+        default=0.0
+    )
+    parser.add_argument(
+        "--max_clients",
+        help="maximum train clients to initialize; defaults to 200 for compatibility",
+        type=int,
+        default=200
+    )
+    parser.add_argument(
+        "--model_size",
+        help="model size used by carbon accounting",
+        type=float,
+        default=8.0
+    )
+    parser.add_argument(
+        "--upload_rate",
+        help="default upload rate used by carbon accounting",
+        type=float,
+        default=41.0
+    )
+    parser.add_argument(
+        "--download_rate",
+        help="default download rate used by carbon accounting",
+        type=float,
+        default=10.0
+    )
 
     if args_list:
         args = parser.parse_args(args_list)

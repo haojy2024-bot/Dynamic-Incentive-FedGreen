@@ -11,6 +11,8 @@ import numpy.linalg as LA
 from sklearn.metrics import pairwise_distances
 from sklearn.cluster import AgglomerativeClustering
 
+import Carbon
+from incentive import green_payment, client_utility, green_scores, participation_gini
 from utils.torch_utils import *
 
 
@@ -81,6 +83,7 @@ class Aggregator(ABC):
             verbose=0,
             seed=None,
             k=None,
+            incentive_config=None,
             *args,
             **kwargs
     ):
@@ -128,6 +131,11 @@ class Aggregator(ABC):
         self.k = k
         self.cluster_dict = {}
         self.cluster_clients = {}
+        self.incentive_config = incentive_config
+        self.round_total_payment = 0.0
+        self.total_payment = 0.0
+        self.round_client_records = []
+        self.round_global_record = {}
     @abstractmethod
     def mix(self):
         pass
@@ -364,79 +372,225 @@ class FjordAggregator(Aggregator):
 
    # print(end - start)
 
+    def _candidate_records(self):
+        config = self.incentive_config
+        candidate_records = []
+        for client in self.clients:
+            if not client.current_available:
+                continue
+            p_i = client.selectgreen_p()
+            carbon_records = Carbon.carbonEmissionRecords(
+                config.model_size,
+                getattr(client, "upload_rate", config.upload_rate),
+                getattr(client, "download_rate", config.download_rate),
+                config.router_energy,
+                config.client_comm_energy,
+                1,
+                config.number_epochs,
+                config.frequency,
+                config.number_samples,
+                config.workload,
+                [p_i],
+                [client.energyClient],
+                [client.carbonIntensity]
+            )
+            carbon_record = carbon_records[0]
+            contribution = client.data_value * p_i
+            private_cost_term = client.private_cost * (p_i ** 2)
+            fairness_bonus = 0.0
+            if config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness:
+                fairness_bonus = config.gamma / (1.0 + client.selected_count)
+            payment = 0.0
+            if config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}:
+                payment = green_payment(
+                    client.data_value,
+                    p_i,
+                    client.carbonIntensity,
+                    client.private_cost,
+                    client.selected_count,
+                    config
+                )
+            utility = client_utility(payment, client.private_cost, p_i)
+            candidate_records.append({
+                "client": client,
+                "client_id": client.clientID,
+                "p_i": p_i,
+                "data_value": client.data_value,
+                "carbon_intensity": client.carbonIntensity,
+                "private_cost": client.private_cost,
+                "private_cost_term": private_cost_term,
+                "payment": payment,
+                "utility": utility,
+                "contribution": contribution,
+                "communication_carbon": carbon_record["communication_carbon"],
+                "computation_carbon": carbon_record["computation_carbon"],
+                "carbon": carbon_record["total_carbon"],
+                "fairness_bonus": fairness_bonus,
+                "green_score": 0.0,
+            })
+
+        fairness_enabled = config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness
+        scores = green_scores(candidate_records, config.epsilon, fairness_enabled=fairness_enabled)
+        for record, score in zip(candidate_records, scores):
+            record["green_score"] = score
+        return candidate_records
+
+    def _select_candidate_records(self, candidate_records):
+        config = self.incentive_config
+        if not candidate_records:
+            return []
+
+        if config.mechanism in {"FedAvg-Random", "FjORD"}:
+            self.rng.shuffle(candidate_records)
+            ranked = candidate_records
+        elif config.mechanism == "LowCarbon-First":
+            ranked = sorted(candidate_records, key=lambda record: record["carbon_intensity"])
+        elif config.mechanism == "DataValue-First":
+            ranked = sorted(candidate_records, key=lambda record: record["data_value"], reverse=True)
+        elif config.mechanism in {"FedGreen", "CarbonAware-Selection"}:
+            ranked = sorted(candidate_records, key=lambda record: record["green_score"], reverse=True)
+        else:
+            ranked = sorted(candidate_records, key=lambda record: record["green_score"], reverse=True)
+
+        if config.selection_rule == "probability" and config.mechanism not in {"FedAvg-Random", "FjORD"}:
+            weights = np.asarray([max(record["green_score"], 0.0) for record in ranked], dtype=float)
+            if weights.sum() > 0:
+                weights = weights / weights.sum()
+                sampled_indices = self.np_rng.choice(
+                    len(ranked),
+                    size=min(self.n_clients_per_round, len(ranked)),
+                    replace=False,
+                    p=weights
+                )
+                ranked = [ranked[idx] for idx in sampled_indices]
+
+        selected = []
+        budget_used = 0.0
+        remaining_total_budget = max(0.0, config.total_budget - self.total_payment)
+        round_budget = min(config.round_budget, remaining_total_budget)
+        for record in ranked:
+            if len(selected) >= self.n_clients_per_round:
+                break
+            if config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}:
+                if not config.no_individual_rationality and record["utility"] < 0:
+                    continue
+                if budget_used + record["payment"] > round_budget:
+                    continue
+            selected.append(record)
+            budget_used += record["payment"]
+
+        if not selected and ranked and config.mechanism not in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}:
+            selected = ranked[:1]
+        return selected
+
     # for each round apply this
     def mix(self):
         tr_acc, tr_round, test_acc, test_round = [], [], [], []
-        self.sample_clients()
-        timeArr =[]
-        pArr=[]
+        config = self.incentive_config
+        if config is None:
+            self.sample_clients()
+            candidate_records = []
+            for client in self.sampled_clients:
+                p_i = client.selectgreen_p()
+                candidate_records.append({
+                    "client": client,
+                    "p_i": p_i,
+                    "payment": 0.0,
+                    "utility": 0.0,
+                    "green_score": 0.0,
+                    "fairness_bonus": 0.0,
+                    "carbon": 0.0,
+                    "communication_carbon": 0.0,
+                    "computation_carbon": 0.0,
+                })
+            selected_records = candidate_records
+        else:
+            self.n_clients_per_round = max(1, int(self.sampling_rate * self.n_clients))
+            for client in self.clients:
+                client.update_round_state(self.c_round, config.carbon_mode, rng=self.rng)
+            candidate_records = self._candidate_records()
+            selected_records = self._select_candidate_records(candidate_records)
+            self.sampled_clients = [record["client"] for record in selected_records]
+
+        timeArr = []
+        pArr = []
         energyC = []
-        carbonIntensity =[]
-        modellayer = []
-        for client in self.sampled_clients:
-            pArr.append(client.selectgreen_p())
+        carbonIntensity = []
+        for record in selected_records:
+            client = record["client"]
+            client.current_payment = record["payment"]
+            client.current_utility = record["utility"]
+            client.current_green_score = record["green_score"]
+            client.current_fairness_bonus = record["fairness_bonus"]
+            client.current_carbon = record["carbon"]
+            pArr.append(record["p_i"])
             energyC.append(client.energyClient)
             carbonIntensity.append(client.carbonIntensity)
             start = time.time()
             client.step()
             end = time.time()
-            timeArr.append(end-start)
+            timeArr.append(end - start)
+            client.selected_count += 1
+            client.total_payment += record["payment"]
+            client.total_utility += record["utility"]
 
-        print(self.sampling_rate)
-        clusters = []
-        number_cluster = 20
-        if self.sampling_rate > 0.5:
-            weights_arr=[]
-            clientid =[]
-            for learner_id, learner in enumerate(self.global_learners_ensemble):
-                for client in self.clients:
-                    clientid.append(client.clientID)
-                    temp_learner = client.learners_ensemble[learner_id]  # Assuming this gets the model
-                    state_dict = temp_learner.model.state_dict()
+        self.round_total_payment = sum(record["payment"] for record in selected_records)
+        self.total_payment += self.round_total_payment
 
-                    # Accessing the weights of the 'fc1' layer
-                    fc1_weight = state_dict['fc1.weight']
-                    list_weights = list(np.array(torch.flatten(fc1_weight).detach().cpu().numpy()))
-                    weights_arr.append(list_weights)
-
-            print("weights_arrr: " , len(weights_arr))
-            similarity_matrix = [[0 for _ in range(len(self.clients))] for _ in range(len(self.clients))]
-
-            for i in range(len(self.clients)):
-                for j in range(len(self.clients)):
-                    if i >= j:
-                        similarity_score = cosine_similarity(weights_arr[i], weights_arr[j])
-                        similarity_matrix[i][j] = similarity_score
-                        similarity_matrix[j][i] = similarity_score
-
-            cluster_matrix = np.array(similarity_matrix)
-            clusters = perform_kmeans_clustering(cluster_matrix, number_cluster)
-            my_dict = dict(zip(clientid, clusters))
-            self.cluster_dict = my_dict
-
-            #print(my_dict)
-
-            for client in self.clients:
-                client.cluster_id = self.cluster_dict[client.clientID]
-            for i in range(number_cluster):
-                    min_intensity = 1000
-                    for client in self.clients:
-                        if client.cluster_id == i:
-                            if client.carbonIntensity < min_intensity:
-                                self.cluster_clients[i] = client
-                                min_intensity = client.carbonIntensity
-
-            print(self.cluster_clients)
         for learner_id, learner in enumerate(self.global_learners_ensemble):
             learners = [client.learners_ensemble[learner_id] for client in self.clients]
             fjord_average_learners(learners, learner, weights=self.clients_weights)
         self.update_clients()
 
         self.c_round += 1
-        tr_acc, tr_round, test_acc, test_round= [], [] , [] , []
         if self.c_round % self.log_freq == 0:
             tr_acc, tr_round , test_acc, test_round = self.write_logs()
-        return tr_acc, tr_round ,test_acc, test_round, timeArr , pArr , energyC , carbonIntensity , clusters
+
+        selected_ids = {record["client"].clientID for record in selected_records}
+        record_by_id = {record["client"].clientID: record for record in candidate_records}
+        self.round_client_records = []
+        for client in self.clients:
+            record = record_by_id.get(client.clientID, {})
+            self.round_client_records.append({
+                "round": self.c_round,
+                "client_id": client.clientID,
+                "selected": int(client.clientID in selected_ids),
+                "available": int(client.current_available),
+                "group": client.carbon_group,
+                "d_i": client.data_value,
+                "g_i": client.carbonIntensity,
+                "c_i": client.private_cost,
+                "p_i": record.get("p_i", client.selectgreen_p()),
+                "payment": record.get("payment", 0.0) if client.clientID in selected_ids else 0.0,
+                "utility": record.get("utility", 0.0) if client.clientID in selected_ids else 0.0,
+                "carbon": record.get("carbon", 0.0) if client.clientID in selected_ids else 0.0,
+                "communication_carbon": record.get("communication_carbon", 0.0) if client.clientID in selected_ids else 0.0,
+                "computation_carbon": record.get("computation_carbon", 0.0) if client.clientID in selected_ids else 0.0,
+                "green_score": record.get("green_score", 0.0),
+                "fairness_bonus": record.get("fairness_bonus", 0.0),
+                "selected_count": client.selected_count,
+            })
+
+        round_carbon = sum(record["carbon"] for record in selected_records)
+        round_communication_carbon = sum(record["communication_carbon"] for record in selected_records)
+        round_computation_carbon = sum(record["computation_carbon"] for record in selected_records)
+        round_contribution = sum(record.get("contribution", 0.0) for record in selected_records)
+        platform_utility = round_contribution - round_carbon - self.round_total_payment
+        social_welfare = platform_utility + sum(record["utility"] for record in selected_records)
+        self.round_global_record = {
+            "round": self.c_round,
+            "total_carbon": round_carbon,
+            "communication_carbon": round_communication_carbon,
+            "computation_carbon": round_computation_carbon,
+            "total_payment": self.round_total_payment,
+            "budget_used": self.round_total_payment,
+            "platform_utility": platform_utility,
+            "social_welfare": social_welfare,
+            "participation_gini": participation_gini([client.selected_count for client in self.clients]),
+            "selected_clients": len(selected_records),
+        }
+
+        return tr_acc, tr_round ,test_acc, test_round, timeArr , pArr , energyC , carbonIntensity , []
     def update_clients(self):
         for client in self.clients:
             for learner_id, learner in enumerate(client.learners_ensemble):

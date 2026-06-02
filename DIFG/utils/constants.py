@@ -33,7 +33,15 @@ AGGREGATOR_TYPE = {
     "APFL": "APFL",
     "L2SGD": "L2SGD",
     "AFL": "AFL",
-    "FFL": "FFL"
+    "FFL": "FFL",
+    "FedAvg-Random": "fjord",
+    "FjORD": "fjord",
+    "FedGreen": "fjord",
+    "LowCarbon-First": "fjord",
+    "DataValue-First": "fjord",
+    "CarbonAware-Selection": "fjord",
+    "Incentive-FedGreen": "fjord",
+    "Fair-Incentive-FedGreen": "fjord",
 }
 
 CLIENT_TYPE = {
@@ -48,6 +56,14 @@ CLIENT_TYPE = {
     "local": "normal",
     "pFedMe": "normal",
     "clustered": "normal",
+    "FedAvg-Random": "normal",
+    "FjORD": "normal",
+    "FedGreen": "normal",
+    "LowCarbon-First": "normal",
+    "DataValue-First": "normal",
+    "CarbonAware-Selection": "normal",
+    "Incentive-FedGreen": "normal",
+    "Fair-Incentive-FedGreen": "normal",
 }
 
 SHAKESPEARE_CONFIG = {

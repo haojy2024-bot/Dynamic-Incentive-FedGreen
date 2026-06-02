@@ -1,17 +1,50 @@
 
 def carbonEmission(modelSize , uploadRate , downloadRate  , eRouter , eClient, numberClient, numberEpoches , frequency , numberofsmaples , workload , pArr , energyC , carbonIntensity):
-    carbonfactor = carbonIntensity
-    comuCarbon , compCarbon = 0 , 0
+    records = carbonEmissionRecords(
+        modelSize,
+        uploadRate,
+        downloadRate,
+        eRouter,
+        eClient,
+        numberClient,
+        numberEpoches,
+        frequency,
+        numberofsmaples,
+        workload,
+        pArr,
+        energyC,
+        carbonIntensity
+    )
+    comuCarbon = sum(record["communication_carbon"] for record in records)
+    compCarbon = sum(record["computation_carbon"] for record in records)
+    return comuCarbon ,compCarbon
+
+
+def carbonEmissionRecords(modelSize , uploadRate , downloadRate  , eRouter , eClient, numberClient, numberEpoches , frequency , numberofsmaples , workload , pArr , energyC , carbonIntensity):
+    """Return per-client carbon records with the FedGreen p^2 scaling."""
+    records = []
     computationparam = (numberEpoches * numberofsmaples * workload) / frequency
     for i in range(numberClient):
-
-        comutemp , comptemp = energy(modelSize * (pArr[i])* (pArr[i]), uploadRate, downloadRate, eRouter,
-                                     eClient, (pArr[i])* (pArr[i])*computationparam, energyC[i])
-
-        comuCarbon += comutemp * carbonfactor[i]
-        compCarbon += comptemp * carbonfactor[i]
-
-    return comuCarbon ,compCarbon
+        p_i = pArr[i]
+        comutemp , comptemp = energy(
+            modelSize * p_i * p_i,
+            uploadRate,
+            downloadRate,
+            eRouter,
+            eClient,
+            p_i * p_i * computationparam,
+            energyC[i]
+        )
+        communication_carbon = comutemp * carbonIntensity[i]
+        computation_carbon = comptemp * carbonIntensity[i]
+        records.append({
+            "communication_energy": comutemp,
+            "computation_energy": comptemp,
+            "communication_carbon": communication_carbon,
+            "computation_carbon": computation_carbon,
+            "total_carbon": communication_carbon + computation_carbon,
+        })
+    return records
 def energy(modelSize , uploadRate , downloadRate  , eRouter , eClient, time , energyrate):
     return communicationEnergy(modelSize , uploadRate, downloadRate  , eRouter , eClient), computationEnergy(time , energyrate)
 

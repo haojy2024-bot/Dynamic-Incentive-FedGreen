@@ -4,6 +4,7 @@ import time
 from copy import deepcopy
 from utils.torch_utils import *
 import utils.functions as functions
+from incentive import dynamic_training_strength, update_dynamic_carbon
 
 class Client(object):
     r"""Implements one clients
@@ -69,6 +70,31 @@ class Client(object):
         self.green = green
         self.energyClient = energyClient
         self.carbonIntensity = carbonIntensity
+        self.base_carbon_intensity = carbonIntensity
+        self.carbon_group = "unknown"
+        self.private_cost = 1.0
+        self.data_value = 1.0
+        self.online_probability = 1.0
+        self.upload_rate = 41.0
+        self.download_rate = 10.0
+        self.mechanism = "FedGreen"
+        self.alpha = 1.0
+        self.beta = 0.5
+        self.p_min = 0.2
+        self.p_max = 1.0
+        self.no_data_reward = False
+        self.no_carbon_penalty = False
+        self.fixed_model_size = False
+        self.fixed_carbon = False
+        self.selected_count = 0
+        self.current_available = True
+        self.current_payment = 0.0
+        self.current_utility = 0.0
+        self.current_green_score = 0.0
+        self.current_fairness_bonus = 0.0
+        self.current_carbon = 0.0
+        self.total_payment = 0.0
+        self.total_utility = 0.0
         if self.tune_locally:
             self.tuned_learners_ensemble = deepcopy(self.learners_ensemble)
         else:
@@ -93,7 +119,94 @@ class Client(object):
         self.logger = logger
         self.__p = self.selectgreen_p()
         self.clientID = clientID
+    def configure_dynamic_profile(
+            self,
+            mechanism,
+            alpha,
+            beta,
+            p_min,
+            p_max,
+            private_cost,
+            data_value,
+            base_carbon_intensity,
+            carbon_group,
+            online_probability,
+            upload_rate=41.0,
+            download_rate=10.0,
+            no_data_reward=False,
+            no_carbon_penalty=False,
+            fixed_model_size=False,
+            fixed_carbon=False
+    ):
+        self.mechanism = mechanism
+        self.alpha = alpha
+        self.beta = beta
+        self.p_min = p_min
+        self.p_max = p_max
+        self.private_cost = private_cost
+        self.data_value = data_value
+        self.base_carbon_intensity = base_carbon_intensity
+        self.carbonIntensity = base_carbon_intensity
+        self.carbon_group = carbon_group
+        self.online_probability = online_probability
+        self.upload_rate = upload_rate
+        self.download_rate = download_rate
+        self.no_data_reward = no_data_reward
+        self.no_carbon_penalty = no_carbon_penalty
+        self.fixed_model_size = fixed_model_size
+        self.fixed_carbon = fixed_carbon
+
+    def update_round_state(self, round_idx, carbon_mode="periodic", rng=None):
+        self.current_available = self.rng.random() <= self.online_probability
+        if self.fixed_carbon:
+            self.carbonIntensity = self.base_carbon_intensity
+        else:
+            self.carbonIntensity = update_dynamic_carbon(
+                self.base_carbon_intensity,
+                round_idx,
+                self.clientID,
+                mode=carbon_mode,
+                rng=rng
+            )
+
     def selectgreen_p(self):
+        if self.mechanism in {
+            "FedAvg-Random",
+            "FjORD",
+            "FedGreen",
+            "LowCarbon-First",
+            "DataValue-First",
+            "CarbonAware-Selection",
+            "Incentive-FedGreen",
+            "Fair-Incentive-FedGreen",
+        }:
+            if self.mechanism == "FjORD":
+                return self.max_cap
+            if self.mechanism == "FedGreen":
+                return dynamic_training_strength(
+                    data_value=1.0,
+                    carbon_intensity=self.carbonIntensity,
+                    private_cost=self.private_cost,
+                    alpha=self.alpha,
+                    beta=self.beta,
+                    p_min=self.p_min,
+                    p_max=self.p_max,
+                    no_data_reward=True,
+                    no_carbon_penalty=self.no_carbon_penalty,
+                    fixed_model_size=self.fixed_model_size
+                )
+            return dynamic_training_strength(
+                data_value=self.data_value,
+                carbon_intensity=self.carbonIntensity,
+                private_cost=self.private_cost,
+                alpha=self.alpha,
+                beta=self.beta,
+                p_min=self.p_min,
+                p_max=self.p_max,
+                no_data_reward=self.no_data_reward,
+                no_carbon_penalty=self.no_carbon_penalty,
+                fixed_model_size=self.fixed_model_size
+            )
         temp = self.carbonIntensity * self.energyClient
         if(self. green == 0):
             if(self.carbonIntensity == 1000 ):
