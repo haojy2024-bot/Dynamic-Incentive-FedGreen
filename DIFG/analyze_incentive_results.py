@@ -58,6 +58,37 @@ def _save_line(df, x, y, group, output_path):
     plt.close()
 
 
+def _save_summary_bar(df, metric, output_path):
+    if metric not in df:
+        return
+    grouped = df.groupby(["dataset", "mechanism"])[metric].mean().reset_index()
+    for dataset, dataset_df in grouped.groupby("dataset"):
+        plt.figure(figsize=(8, 4))
+        plt.bar(dataset_df["mechanism"], dataset_df[metric])
+        plt.xlabel("mechanism")
+        plt.ylabel(metric)
+        plt.xticks(rotation=35, ha="right")
+        plt.tight_layout()
+        dataset_path = output_path.replace(".png", f"_{dataset}.png")
+        plt.savefig(dataset_path)
+        plt.close()
+
+
+def _save_pareto(df, output_path):
+    required = {"total_carbon", "final_accuracy", "mechanism"}
+    if not required.issubset(set(df.columns)):
+        return
+    plt.figure(figsize=(7, 5))
+    for mechanism, group in df.groupby("mechanism"):
+        plt.scatter(group["total_carbon"], group["final_accuracy"], label=mechanism, alpha=0.75)
+    plt.xlabel("total_carbon")
+    plt.ylabel("final_accuracy")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(output_path)
+    plt.close()
+
+
 def analyze(results_root, output_dir):
     os.makedirs(output_dir, exist_ok=True)
     client_df = _load_csvs(results_root, "client_rounds.csv")
@@ -101,6 +132,12 @@ def analyze(results_root, output_dir):
 
     if not summary_df.empty:
         summary_df.to_csv(os.path.join(output_dir, "summary_all_runs.csv"), index=False)
+        _save_pareto(summary_df, os.path.join(output_dir, "pareto_accuracy_carbon.png"))
+        _save_summary_bar(summary_df, "final_accuracy", os.path.join(output_dir, "bar_final_accuracy.png"))
+        _save_summary_bar(summary_df, "total_carbon", os.path.join(output_dir, "bar_total_carbon.png"))
+        _save_summary_bar(summary_df, "carbon_per_accuracy", os.path.join(output_dir, "bar_carbon_per_accuracy.png"))
+        _save_summary_bar(summary_df, "total_payment", os.path.join(output_dir, "bar_total_payment.png"))
+        _save_summary_bar(summary_df, "participation_gini", os.path.join(output_dir, "bar_participation_gini.png"))
         if "beta" in summary_df and summary_df["beta"].notna().any():
             beta_summary = summary_df.groupby(["method", "mechanism", "dataset", "alpha", "beta", "ablation"])[
                 ["final_accuracy", "total_carbon", "carbon_per_accuracy", "total_payment"]

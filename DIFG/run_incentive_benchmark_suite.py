@@ -1,0 +1,156 @@
+"""Run all Dynamic Incentive-FedGreen baselines with matched settings.
+
+Example:
+    python run_incentive_benchmark_suite.py --datasets emnist,cifar10 --seeds 1234,2024 --n_rounds 100 --device cuda
+
+Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
+"""
+import argparse
+import os
+import subprocess
+import sys
+
+
+DEFAULT_MECHANISMS = [
+    "FedAvg-Random",
+    "FjORD",
+    "FedGreen",
+    "LowCarbon-First",
+    "DataValue-First",
+    "CarbonAware-Selection",
+    "Incentive-FedGreen",
+    "Fair-Incentive-FedGreen",
+]
+
+
+def _csv_values(value, cast=str):
+    return [cast(item.strip()) for item in value.split(",") if item.strip()]
+
+
+def _build_command(args, dataset, mechanism, seed, extra_args):
+    command = [
+        sys.executable,
+        "run_experiment.py",
+        dataset,
+        mechanism,
+        "--seed",
+        str(seed),
+        "--n_rounds",
+        str(args.n_rounds),
+        "--n_learners",
+        str(args.n_learners),
+        "--bz",
+        str(args.bz),
+        "--lr",
+        str(args.lr),
+        "--lr_scheduler",
+        args.lr_scheduler,
+        "--log_freq",
+        str(args.log_freq),
+        "--device",
+        args.device,
+        "--optimizer",
+        args.optimizer,
+        "--sampling_rate",
+        str(args.sampling_rate),
+        "--incentive_alpha",
+        str(args.incentive_alpha),
+        "--incentive_beta",
+        str(args.incentive_beta),
+        "--incentive_gamma",
+        str(args.incentive_gamma),
+        "--round_budget",
+        str(args.round_budget),
+        "--total_budget",
+        str(args.total_budget),
+        "--carbon_mode",
+        args.carbon_mode,
+        "--cost_mode",
+        args.cost_mode,
+        "--availability_mode",
+        args.availability_mode,
+        "--selection_rule",
+        args.selection_rule,
+        "--max_clients",
+        str(args.max_clients),
+        "--results_root",
+        args.results_root,
+    ]
+    if args.target_accuracy > 0:
+        command.extend(["--target_accuracy", str(args.target_accuracy)])
+    command.extend(extra_args)
+    return command
+
+
+def run_suite(args, extra_args):
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    datasets = _csv_values(args.datasets)
+    seeds = _csv_values(args.seeds, int)
+    mechanisms = _csv_values(args.mechanisms)
+
+    for dataset in datasets:
+        for seed in seeds:
+            for mechanism in mechanisms:
+                command = _build_command(args, dataset, mechanism, seed, extra_args)
+                print(" ".join(command), flush=True)
+                if not args.dry_run:
+                    subprocess.check_call(command, cwd=script_dir)
+
+    if args.skip_analysis:
+        return
+
+    analysis_command = [
+        sys.executable,
+        "analyze_incentive_results.py",
+        "--results_root",
+        args.results_root,
+        "--output_dir",
+        args.output_dir,
+    ]
+    print(" ".join(analysis_command), flush=True)
+    if not args.dry_run:
+        subprocess.check_call(analysis_command, cwd=script_dir)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--datasets", default="emnist,cifar10")
+    parser.add_argument("--seeds", default="1234,2024,3407,45231,9876")
+    parser.add_argument("--mechanisms", default=",".join(DEFAULT_MECHANISMS))
+    parser.add_argument("--n_rounds", type=int, default=100)
+    parser.add_argument("--n_learners", type=int, default=1)
+    parser.add_argument("--bz", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=0.05)
+    parser.add_argument("--lr_scheduler", default="multi_step")
+    parser.add_argument("--log_freq", type=int, default=1)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--optimizer", default="sgd")
+    parser.add_argument("--sampling_rate", type=float, default=0.1)
+    parser.add_argument("--incentive_alpha", type=float, default=1.0)
+    parser.add_argument("--incentive_beta", type=float, default=0.5)
+    parser.add_argument("--incentive_gamma", type=float, default=0.5)
+    parser.add_argument("--round_budget", type=float, default=100.0)
+    parser.add_argument("--total_budget", type=float, default=10000.0)
+    parser.add_argument("--carbon_mode", default="periodic")
+    parser.add_argument("--cost_mode", default="grouped")
+    parser.add_argument("--availability_mode", default="grouped")
+    parser.add_argument("--selection_rule", default="rank")
+    parser.add_argument("--max_clients", type=int, default=200)
+    parser.add_argument("--target_accuracy", type=float, default=0.0)
+    parser.add_argument("--results_root", default="experiment_results")
+    parser.add_argument("--output_dir", default="experiment_analysis")
+    parser.add_argument("--skip_analysis", action="store_true")
+    parser.add_argument("--dry_run", action="store_true")
+    args, extra_args = parser.parse_known_args()
+    if extra_args and extra_args[0] == "--":
+        extra_args = extra_args[1:]
+    return args, extra_args
+
+
+def main():
+    args, extra_args = parse_args()
+    run_suite(args, extra_args)
+
+
+if __name__ == "__main__":
+    main()

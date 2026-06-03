@@ -8,6 +8,22 @@ compensation.
 
 ## Example Runs
 
+Run all paper baselines with matched dataset, split, seed, rounds, and shared
+hyper-parameters:
+
+```bash
+python run_incentive_benchmark_suite.py \
+    --datasets emnist,cifar10,cifar100 \
+    --seeds 1234,2024,3407,45231,9876 \
+    --n_rounds 100 \
+    --device cuda \
+    --results_root experiment_results \
+    --output_dir experiment_analysis
+```
+
+Use `--dry_run` to print the exact commands without launching training. Extra
+arguments after `--` are forwarded to every `run_experiment.py` call.
+
 Run the main incentive mechanism:
 
 ```bash
@@ -98,3 +114,6 @@ The analysis script produces Spearman correlations for the 4.6 properties and
 figures for `g_i` vs `p_i`, `d_i` vs `p_i`, carbon curves, accuracy curves, and
 participation Gini curves. It also saves aggregate tables for all runs, beta
 sensitivity, gamma fairness sensitivity, and per-client participation counts.
+It also generates paper-facing comparison figures including accuracy-carbon
+Pareto scatter plots and bar charts for final accuracy, total carbon, carbon per
+accuracy, total payment, and participation Gini.
