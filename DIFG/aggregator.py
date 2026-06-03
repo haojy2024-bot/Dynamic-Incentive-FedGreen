@@ -136,6 +136,10 @@ class Aggregator(ABC):
         self.total_payment = 0.0
         self.round_client_records = []
         self.round_global_record = {}
+        self.latest_train_loss = 0.0
+        self.latest_train_accuracy = 0.0
+        self.latest_test_loss = 0.0
+        self.latest_test_accuracy = 0.0
     @abstractmethod
     def mix(self):
         pass
@@ -217,6 +221,12 @@ class Aggregator(ABC):
             global_logger.add_scalar("Train/Metric", global_train_acc, self.c_round)
             global_logger.add_scalar("Test/Loss", global_test_loss, self.c_round)
             global_logger.add_scalar("Test/Metric", global_test_acc, self.c_round)
+            if global_logger == self.global_train_logger:
+                self.latest_train_loss = float(global_train_loss)
+                self.latest_train_accuracy = float(global_train_acc)
+            elif global_logger == self.global_test_logger:
+                self.latest_test_loss = float(global_test_loss)
+                self.latest_test_accuracy = float(global_test_acc)
 
         if self.verbose > 0:
             print("#" * 80)

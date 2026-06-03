@@ -12,6 +12,7 @@ This file can also be imported as a module and contains the following function:
 import random
 import csv
 import numpy as np
+from datetime import datetime
 
 import Carbon
 from incentive import IncentiveConfig, participation_gini
@@ -209,9 +210,75 @@ def configure_clients_for_incentives(clients, config, seed):
 def _write_csv(path, fieldnames, rows):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", newline="") as csvfile:
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _safe_path_token(value):
+    token = str(value)
+    for char in ['/', '\\', ':', '*', '?', '"', '<', '>', '|', ' ']:
+        token = token.replace(char, "_")
+    return token
+
+
+def _base_result_id(args_, config):
+    parts = [
+        args_.experiment,
+        args_.method,
+        config.mechanism,
+        f"seed{args_.seed}",
+        f"a{config.alpha}",
+        f"b{config.beta}",
+        f"g{config.gamma}",
+        f"budget{config.round_budget}",
+        f"sr{args_.sampling_rate}",
+        config.ablation,
+        config.carbon_mode,
+        config.cost_mode,
+        config.availability_mode,
+        config.selection_rule,
+    ]
+    return "_".join(_safe_path_token(part) for part in parts)
+
+
+def _reserve_result_dir(results_root, base_result_id):
+    os.makedirs(results_root, exist_ok=True)
+    candidate = os.path.join(results_root, base_result_id)
+    if not os.path.exists(candidate):
+        os.makedirs(candidate)
+        return candidate
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for repeat_idx in range(1, 1000):
+        repeated = os.path.join(results_root, f"{base_result_id}_repeat{repeat_idx:03d}_{timestamp}")
+        if not os.path.exists(repeated):
+            os.makedirs(repeated)
+            return repeated
+
+    raise RuntimeError("Unable to reserve a non-overwriting result directory.")
+
+
+def _experiment_metadata(args_, config, result_id="", result_dir=""):
+    return {
+        "result_id": result_id,
+        "result_dir": result_dir,
+        "method": args_.method,
+        "mechanism": config.mechanism,
+        "dataset": args_.experiment,
+        "seed": args_.seed,
+        "alpha": config.alpha,
+        "beta": config.beta,
+        "gamma": config.gamma,
+        "round_budget": config.round_budget,
+        "total_budget": config.total_budget,
+        "sampling_rate": args_.sampling_rate,
+        "ablation": config.ablation,
+        "carbon_mode": config.carbon_mode,
+        "cost_mode": config.cost_mode,
+        "availability_mode": config.availability_mode,
+        "selection_rule": config.selection_rule,
+    }
 
 
 def _summarize_run(args_, config, global_rows, client_rows, clients):
@@ -238,10 +305,10 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
     min_group_participation = min(
         [min(values) for values in group_counts.values() if values] or [0]
     )
-    return {
-        "mechanism": config.mechanism,
-        "dataset": args_.experiment,
-        "seed": args_.seed,
+    result_id = final.get("result_id", "")
+    result_dir = final.get("result_dir", "")
+    summary = _experiment_metadata(args_, config, result_id=result_id, result_dir=result_dir)
+    summary.update({
         "final_accuracy": final_accuracy,
         "final_loss": final.get("loss", 0.0),
         "total_carbon": total_carbon,
@@ -255,7 +322,8 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "target_accuracy": args_.target_accuracy,
         "target_round": target_round,
         "target_carbon": target_carbon,
-    }
+    })
+    return summary
 
 
 def run_experiment(args_):
@@ -265,11 +333,14 @@ def run_experiment(args_):
 
     data_dir = get_data_dir(args_.experiment)
     incentive_config = build_incentive_config(args_)
+    base_result_id = _base_result_id(args_, incentive_config)
+    result_dir = _reserve_result_dir(args_.results_root, base_result_id)
+    result_id = os.path.basename(result_dir)
 
     if "logs_root" in args_:
-        logs_root = args_.logs_root
+        logs_root = os.path.join(args_.logs_root, result_id)
     else:
-        logs_root = os.path.join("logs", args_to_string(args_))
+        logs_root = os.path.join(result_dir, "tensorboard")
 
     print("==> Clients initialization..")
     clients = init_clients(
@@ -339,6 +410,9 @@ def run_experiment(args_):
     print("Training..")
     pbar = tqdm(total=args_.n_rounds)
     last_accuracy = 0.0
+    last_loss = 0.0
+    last_train_accuracy = 0.0
+    last_train_loss = 0.0
 
     for _ in range(args_.n_rounds):
         torch.cuda.empty_cache()
@@ -348,23 +422,24 @@ def run_experiment(args_):
             tr_round.append(tr_2[0])
             test_acc.append(testa[0])
             test_round.append(testr[0])
-            last_accuracy = float(testa[0])
+            last_accuracy = aggregator.latest_test_accuracy
+            last_loss = aggregator.latest_test_loss
+            last_train_accuracy = aggregator.latest_train_accuracy
+            last_train_loss = aggregator.latest_train_loss
         round_record = dict(aggregator.round_global_record)
+        round_record.update(_experiment_metadata(args_, incentive_config, result_id=result_id, result_dir=result_dir))
         round_record.update({
-            "mechanism": incentive_config.mechanism,
-            "dataset": args_.experiment,
-            "seed": args_.seed,
             "accuracy": last_accuracy,
-            "loss": "",
+            "loss": last_loss,
+            "train_accuracy": last_train_accuracy,
+            "train_loss": last_train_loss,
+            "test_accuracy": last_accuracy,
+            "test_loss": last_loss,
         })
         global_rows.append(round_record)
         for row in aggregator.round_client_records:
             client_row = dict(row)
-            client_row.update({
-                "mechanism": incentive_config.mechanism,
-                "dataset": args_.experiment,
-                "seed": args_.seed,
-            })
+            client_row.update(_experiment_metadata(args_, incentive_config, result_id=result_id, result_dir=result_dir))
             client_rows.append(client_row)
         carbonEmmited.append(round_record.get("total_carbon", 0.0))
         pbar.update(1)
@@ -375,21 +450,25 @@ def run_experiment(args_):
         os.makedirs(save_root, exist_ok=True)
         aggregator.save_state(save_root)
 
-    result_id = f"{args_.experiment}_{incentive_config.mechanism}_seed{args_.seed}"
-    result_dir = os.path.join(args_.results_root, result_id)
+    metadata_fields = [
+        "result_id", "result_dir", "method", "mechanism", "dataset", "seed", "alpha", "beta", "gamma", "round_budget",
+        "total_budget", "sampling_rate", "ablation", "carbon_mode", "cost_mode",
+        "availability_mode", "selection_rule"
+    ]
     global_fields = [
-        "round", "mechanism", "dataset", "seed", "accuracy", "loss", "total_carbon",
+        "round", *metadata_fields, "accuracy", "loss",
+        "train_accuracy", "train_loss", "test_accuracy", "test_loss", "total_carbon",
         "computation_carbon", "communication_carbon", "total_payment", "platform_utility",
         "social_welfare", "budget_used", "participation_gini", "selected_clients"
     ]
     client_fields = [
-        "round", "mechanism", "dataset", "seed", "client_id", "selected", "available",
+        "round", *metadata_fields, "client_id", "selected", "available",
         "group", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon",
         "communication_carbon", "computation_carbon", "green_score", "fairness_bonus",
         "selected_count"
     ]
     summary_fields = [
-        "mechanism", "dataset", "seed", "final_accuracy", "final_loss", "total_carbon",
+        *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
         "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
         "social_welfare", "participation_gini", "min_group_participation",
         "target_accuracy", "target_round", "target_carbon"

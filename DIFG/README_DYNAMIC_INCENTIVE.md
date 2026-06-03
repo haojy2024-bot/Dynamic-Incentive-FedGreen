@@ -71,11 +71,20 @@ Use `--ablation` with one of:
 
 ## Outputs
 
-Each run writes a folder under `--results_root`:
+Each run writes a unique parameterized folder under `--results_root`, for example
+`emnist_Incentive-FedGreen_Incentive-FedGreen_seed1234_a1.0_b0.5_g0.0_budget100.0_sr0.1_none_periodic_grouped_grouped_rank`.
+This prevents runs with different dataset, method, mechanism, `alpha`, `beta`,
+`gamma`, budget, sampling rate, ablation, carbon mode, cost mode, availability
+mode, or selection rule from overwriting each other. If the exact same
+configuration is run again, the code appends a `_repeatNNN_YYYYMMDD-HHMMSS`
+suffix and preserves the older data.
 
 - `global_rounds.csv`: round-level accuracy, carbon, payment, welfare, fairness.
 - `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`, `c_i`, `p_i`, payment, utility, carbon.
 - `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment, welfare, participation Gini.
+- `tensorboard/`: TensorBoard event logs for the same run. If `--logs_root` is
+  provided, logs are still written into a child folder named by the unique
+  `result_id`.
 
 Analyze all runs and generate property-validation figures:
 
@@ -87,4 +96,5 @@ python analyze_incentive_results.py \
 
 The analysis script produces Spearman correlations for the 4.6 properties and
 figures for `g_i` vs `p_i`, `d_i` vs `p_i`, carbon curves, accuracy curves, and
-participation Gini curves.
+participation Gini curves. It also saves aggregate tables for all runs, beta
+sensitivity, gamma fairness sensitivity, and per-client participation counts.

@@ -17,10 +17,17 @@ def _load_csvs(results_root, filename):
     for path in paths:
         frame = pd.read_csv(path)
         frame["source_path"] = path
+        frame["source_result_id"] = os.path.basename(os.path.dirname(path))
         frames.append(frame)
     if not frames:
         return pd.DataFrame()
     return pd.concat(frames, ignore_index=True)
+
+
+def _coerce_numeric(df, columns):
+    for column in columns:
+        if column in df:
+            df[column] = pd.to_numeric(df[column], errors="coerce")
 
 
 def _save_scatter(df, x, y, output_path, color=None):
@@ -55,24 +62,35 @@ def analyze(results_root, output_dir):
     os.makedirs(output_dir, exist_ok=True)
     client_df = _load_csvs(results_root, "client_rounds.csv")
     global_df = _load_csvs(results_root, "global_rounds.csv")
+    summary_df = _load_csvs(results_root, "summary.csv")
+
+    _coerce_numeric(client_df, ["selected", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
+    _coerce_numeric(global_df, ["round", "accuracy", "loss", "total_carbon", "total_payment", "participation_gini", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
+    _coerce_numeric(summary_df, ["final_accuracy", "total_carbon", "carbon_per_accuracy", "total_payment", "participation_gini", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
 
     if not client_df.empty:
         selected = client_df[client_df["selected"] == 1].copy()
         correlations = []
-        for mechanism, group in selected.groupby("mechanism"):
-            correlations.append({
-                "mechanism": mechanism,
+        group_keys = ["source_result_id", "method", "mechanism", "dataset", "alpha", "beta", "gamma", "ablation"]
+        available_group_keys = [key for key in group_keys if key in selected]
+        for group_values, group in selected.groupby(available_group_keys):
+            if not isinstance(group_values, tuple):
+                group_values = (group_values,)
+            row = dict(zip(available_group_keys, group_values))
+            row.update({
                 "spearman_g_i_p_i": group["g_i"].corr(group["p_i"], method="spearman"),
                 "spearman_d_i_p_i": group["d_i"].corr(group["p_i"], method="spearman"),
                 "spearman_c_i_p_i": group["c_i"].corr(group["p_i"], method="spearman"),
             })
+            correlations.append(row)
         pd.DataFrame(correlations).to_csv(os.path.join(output_dir, "property_correlations.csv"), index=False)
 
         _save_scatter(selected, "g_i", "p_i", os.path.join(output_dir, "property_1_carbon_vs_p.png"), color="group")
         _save_scatter(selected, "d_i", "p_i", os.path.join(output_dir, "property_2_data_value_vs_p.png"), color="group")
         _save_scatter(selected, "c_i", "p_i", os.path.join(output_dir, "property_cost_vs_p.png"), color="group")
 
-        fairness = client_df.groupby(["mechanism", "dataset", "seed", "client_id", "group"])["selected"].sum().reset_index()
+        fairness_keys = [key for key in ["source_result_id", "method", "mechanism", "dataset", "seed", "client_id", "group"] if key in client_df]
+        fairness = client_df.groupby(fairness_keys)["selected"].sum().reset_index()
         fairness.to_csv(os.path.join(output_dir, "participation_counts.csv"), index=False)
 
     if not global_df.empty:
@@ -80,6 +98,19 @@ def analyze(results_root, output_dir):
         _save_line(global_df, "round", "accuracy", "mechanism", os.path.join(output_dir, "accuracy_by_mechanism.png"))
         if "participation_gini" in global_df:
             _save_line(global_df, "round", "participation_gini", "mechanism", os.path.join(output_dir, "fairness_gini_by_mechanism.png"))
+
+    if not summary_df.empty:
+        summary_df.to_csv(os.path.join(output_dir, "summary_all_runs.csv"), index=False)
+        if "beta" in summary_df and summary_df["beta"].notna().any():
+            beta_summary = summary_df.groupby(["method", "mechanism", "dataset", "alpha", "beta", "ablation"])[
+                ["final_accuracy", "total_carbon", "carbon_per_accuracy", "total_payment"]
+            ].mean().reset_index()
+            beta_summary.to_csv(os.path.join(output_dir, "beta_sensitivity_summary.csv"), index=False)
+        if "gamma" in summary_df and summary_df["gamma"].notna().any():
+            gamma_summary = summary_df.groupby(["method", "mechanism", "dataset", "beta", "gamma", "ablation"])[
+                ["participation_gini", "total_carbon", "total_payment", "final_accuracy"]
+            ].mean().reset_index()
+            gamma_summary.to_csv(os.path.join(output_dir, "gamma_fairness_summary.csv"), index=False)
 
 
 def main():
