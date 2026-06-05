@@ -126,7 +126,11 @@ class FjordFemnistCNN(nn.Module):
         self.conv2.weight.prev_mask = self.conv1.weight.mask
         self.conv2.bias.mask = self._get_mask(self.conv2.bias, dropout_rate=self.p)
 
-        self.fc1.weight.mask = self._get_mask(self.fc1.weight, dim=1, dropout_rate=self.p)
+        kept_channels = int(self.conv2.out_channels * self.p)
+        fc_features = kept_channels * 7 * 7
+        mask = np.zeros(self.fc1.weight.shape[1]).astype(bool)
+        mask[:fc_features] = True
+        self.fc1.weight.mask = mask
 
     def forward(self, x, p=1):
         self.p = p

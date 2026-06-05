@@ -1,7 +1,7 @@
 """Run all Dynamic Incentive-FedGreen baselines with matched settings.
 
 Example:
-    python run_incentive_benchmark_suite.py --datasets emnist,cifar10 --seeds 1234,2024 --n_rounds 100 --device cuda
+    python run_incentive_benchmark_suite.py --datasets emnist,cifar10,cifar100,femnist --seeds 1234,2024 --n_rounds 100 --device cuda
 
 Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
 """
@@ -114,7 +114,7 @@ def run_suite(args, extra_args):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--datasets", default="emnist,cifar10")
+    parser.add_argument("--datasets", default="emnist,cifar10,cifar100,femnist")
     parser.add_argument("--seeds", default="1234,2024,3407,45231,9876")
     parser.add_argument("--mechanisms", default=",".join(DEFAULT_MECHANISMS))
     parser.add_argument("--n_rounds", type=int, default=100)

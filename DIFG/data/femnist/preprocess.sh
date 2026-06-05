@@ -17,7 +17,7 @@ if [ ! -d "intermediate" ]; then # stores .pkl files during preprocessing
   mkdir intermediate
 fi
 
-if [ ! -f ntermediate/class_file_dirs.pkl ]; then
+if [ ! -f intermediate/class_file_dirs.pkl ]; then
   echo "------------------------------"
   echo "extracting file directories of images"
   python3 get_file_dirs.py

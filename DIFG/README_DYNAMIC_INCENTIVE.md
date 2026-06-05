@@ -13,7 +13,7 @@ hyper-parameters:
 
 ```bash
 python run_incentive_benchmark_suite.py \
-    --datasets emnist,cifar10,cifar100 \
+    --datasets emnist,cifar10,cifar100,femnist \
     --seeds 1234,2024,3407,45231,9876 \
     --n_rounds 100 \
     --device cuda \
@@ -23,6 +23,34 @@ python run_incentive_benchmark_suite.py \
 
 Use `--dry_run` to print the exact commands without launching training. Extra
 arguments after `--` are forwarded to every `run_experiment.py` call.
+
+## FEMNIST Data Preparation
+
+FEMNIST uses the LEAF/NIST writer split and must be downloaded before running
+`run_experiment.py femnist ...`. In Git Bash or WSL, run:
+
+```bash
+cd /c/Users/Hao/Documents/Codex/Dynamic-Incentive-FedGreen/DIFG/data/femnist
+bash preprocess.sh
+python generate_data.py \
+    --s_frac 1.0 \
+    --tr_frac 0.8 \
+    --train_tasks_frac 1.0 \
+    --seed 12345
+```
+
+For a smaller local check before full experiments:
+
+```bash
+python generate_data.py \
+    --s_frac 0.2 \
+    --tr_frac 0.8 \
+    --train_tasks_frac 1.0 \
+    --seed 12345
+```
+
+Generation succeeds when `all_data/train/task_*/train.pt` and
+`all_data/train/task_*/test.pt` are present.
 
 Run the main incentive mechanism:
 
