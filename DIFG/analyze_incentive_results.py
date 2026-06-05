@@ -4,6 +4,7 @@ Usage:
     python analyze_incentive_results.py --results_root experiment_results --output_dir experiment_analysis
 """
 import argparse
+from datetime import datetime
 import glob
 import os
 
@@ -12,7 +13,7 @@ import matplotlib.pyplot as plt
 
 
 def _load_csvs(results_root, filename):
-    paths = glob.glob(os.path.join(results_root, "*", filename))
+    paths = sorted(glob.glob(os.path.join(results_root, "*", filename)))
     frames = []
     for path in paths:
         frame = pd.read_csv(path)
@@ -22,6 +23,23 @@ def _load_csvs(results_root, filename):
     if not frames:
         return pd.DataFrame()
     return pd.concat(frames, ignore_index=True)
+
+
+def _reserve_output_dir(output_dir):
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
+        return output_dir
+    if not os.listdir(output_dir):
+        return output_dir
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for repeat_idx in range(1, 1000):
+        repeated = f"{output_dir}_repeat{repeat_idx:03d}_{timestamp}"
+        if not os.path.exists(repeated):
+            os.makedirs(repeated)
+            return repeated
+
+    raise RuntimeError("Unable to reserve a non-overwriting analysis directory.")
 
 
 def _coerce_numeric(df, columns):
@@ -58,9 +76,21 @@ def _save_line(df, x, y, group, output_path):
     plt.close()
 
 
+def _line_plot_data(df, x, y, group):
+    rows = []
+    for label, group_df in df.groupby(group):
+        line_df = group_df.groupby(x)[y].mean().reset_index()
+        line_df[group] = label
+        line_df["metric"] = y
+        rows.append(line_df[[group, x, "metric", y]])
+    if not rows:
+        return pd.DataFrame(columns=[group, x, "metric", y])
+    return pd.concat(rows, ignore_index=True)
+
+
 def _save_summary_bar(df, metric, output_path):
     if metric not in df:
-        return
+        return pd.DataFrame()
     grouped = df.groupby(["dataset", "mechanism"])[metric].mean().reset_index()
     for dataset, dataset_df in grouped.groupby("dataset"):
         plt.figure(figsize=(8, 4))
@@ -72,6 +102,8 @@ def _save_summary_bar(df, metric, output_path):
         dataset_path = output_path.replace(".png", f"_{dataset}.png")
         plt.savefig(dataset_path)
         plt.close()
+    grouped["metric"] = metric
+    return grouped[["dataset", "mechanism", "metric", metric]]
 
 
 def _save_pareto(df, output_path):
@@ -90,7 +122,8 @@ def _save_pareto(df, output_path):
 
 
 def analyze(results_root, output_dir):
-    os.makedirs(output_dir, exist_ok=True)
+    output_dir = _reserve_output_dir(output_dir)
+    print(f"Saving analysis outputs to {output_dir}", flush=True)
     client_df = _load_csvs(results_root, "client_rounds.csv")
     global_df = _load_csvs(results_root, "global_rounds.csv")
     summary_df = _load_csvs(results_root, "summary.csv")
@@ -99,8 +132,17 @@ def analyze(results_root, output_dir):
     _coerce_numeric(global_df, ["round", "accuracy", "loss", "total_carbon", "total_payment", "participation_gini", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
     _coerce_numeric(summary_df, ["final_accuracy", "total_carbon", "carbon_per_accuracy", "total_payment", "participation_gini", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
 
+    source_rows = []
+    for name, frame in [("client_rounds", client_df), ("global_rounds", global_df), ("summary", summary_df)]:
+        if not frame.empty:
+            frame.to_csv(os.path.join(output_dir, f"{name}_all_runs.csv"), index=False)
+            for source_path in sorted(frame["source_path"].dropna().unique()):
+                source_rows.append({"table": name, "source_path": source_path})
+    pd.DataFrame(source_rows).to_csv(os.path.join(output_dir, "analysis_sources.csv"), index=False)
+
     if not client_df.empty:
         selected = client_df[client_df["selected"] == 1].copy()
+        selected.to_csv(os.path.join(output_dir, "property_scatter_selected_clients.csv"), index=False)
         correlations = []
         group_keys = ["source_result_id", "method", "mechanism", "dataset", "alpha", "beta", "gamma", "ablation"]
         available_group_keys = [key for key in group_keys if key in selected]
@@ -125,6 +167,15 @@ def analyze(results_root, output_dir):
         fairness.to_csv(os.path.join(output_dir, "participation_counts.csv"), index=False)
 
     if not global_df.empty:
+        line_sources = []
+        for metric in ["total_carbon", "accuracy", "participation_gini"]:
+            if metric in global_df:
+                line_sources.append(_line_plot_data(global_df, "round", metric, "mechanism"))
+        if line_sources:
+            pd.concat(line_sources, ignore_index=True).to_csv(
+                os.path.join(output_dir, "line_plot_round_means.csv"),
+                index=False
+            )
         _save_line(global_df, "round", "total_carbon", "mechanism", os.path.join(output_dir, "carbon_by_mechanism.png"))
         _save_line(global_df, "round", "accuracy", "mechanism", os.path.join(output_dir, "accuracy_by_mechanism.png"))
         if "participation_gini" in global_df:
@@ -133,11 +184,19 @@ def analyze(results_root, output_dir):
     if not summary_df.empty:
         summary_df.to_csv(os.path.join(output_dir, "summary_all_runs.csv"), index=False)
         _save_pareto(summary_df, os.path.join(output_dir, "pareto_accuracy_carbon.png"))
-        _save_summary_bar(summary_df, "final_accuracy", os.path.join(output_dir, "bar_final_accuracy.png"))
-        _save_summary_bar(summary_df, "total_carbon", os.path.join(output_dir, "bar_total_carbon.png"))
-        _save_summary_bar(summary_df, "carbon_per_accuracy", os.path.join(output_dir, "bar_carbon_per_accuracy.png"))
-        _save_summary_bar(summary_df, "total_payment", os.path.join(output_dir, "bar_total_payment.png"))
-        _save_summary_bar(summary_df, "participation_gini", os.path.join(output_dir, "bar_participation_gini.png"))
+        bar_sources = [
+            _save_summary_bar(summary_df, "final_accuracy", os.path.join(output_dir, "bar_final_accuracy.png")),
+            _save_summary_bar(summary_df, "total_carbon", os.path.join(output_dir, "bar_total_carbon.png")),
+            _save_summary_bar(summary_df, "carbon_per_accuracy", os.path.join(output_dir, "bar_carbon_per_accuracy.png")),
+            _save_summary_bar(summary_df, "total_payment", os.path.join(output_dir, "bar_total_payment.png")),
+            _save_summary_bar(summary_df, "participation_gini", os.path.join(output_dir, "bar_participation_gini.png")),
+        ]
+        bar_sources = [frame for frame in bar_sources if not frame.empty]
+        if bar_sources:
+            pd.concat(bar_sources, ignore_index=True).to_csv(
+                os.path.join(output_dir, "summary_bar_means.csv"),
+                index=False
+            )
         if "beta" in summary_df and summary_df["beta"].notna().any():
             beta_summary = summary_df.groupby(["method", "mechanism", "dataset", "alpha", "beta", "ablation"])[
                 ["final_accuracy", "total_carbon", "carbon_per_accuracy", "total_payment"]
