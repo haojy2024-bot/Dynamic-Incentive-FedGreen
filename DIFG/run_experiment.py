@@ -11,6 +11,7 @@ This file can also be imported as a module and contains the following function:
 """
 import random
 import csv
+import hashlib
 import numpy as np
 from datetime import datetime
 
@@ -244,6 +245,7 @@ def _base_result_id(args_, config):
 
 def _reserve_result_dir(results_root, base_result_id):
     os.makedirs(results_root, exist_ok=True)
+    base_result_id = _compact_result_id(base_result_id)
     candidate = os.path.join(results_root, base_result_id)
     if not os.path.exists(candidate):
         os.makedirs(candidate)
@@ -259,8 +261,41 @@ def _reserve_result_dir(results_root, base_result_id):
     raise RuntimeError("Unable to reserve a non-overwriting result directory.")
 
 
+def _compact_result_id(result_id, max_length=96):
+    if len(result_id) <= max_length:
+        return result_id
+    digest = hashlib.md5(result_id.encode("utf-8")).hexdigest()[:10]
+    prefix = result_id[:max_length - len(digest) - 1].rstrip("_-.")
+    return f"{prefix}_{digest}"
+
+
+def _base_experiment_group(args_, config):
+    experiment_name = getattr(args_, "experiment_name", "")
+    if experiment_name:
+        return _safe_path_token(experiment_name)
+    return "_".join(_safe_path_token(part) for part in [args_.experiment, config.mechanism])
+
+
+def _experiment_group_dir(args_, config):
+    group = getattr(args_, "experiment_group", "")
+    if not group:
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        group = f"{timestamp}_{_base_experiment_group(args_, config)}"
+    group = _safe_path_token(group)
+    group_dir = os.path.join(args_.results_root, group)
+    os.makedirs(group_dir, exist_ok=True)
+    return group, group_dir
+
+
+def _short_result_id(args_, result_id):
+    digest = hashlib.md5(result_id.encode("utf-8")).hexdigest()[:8]
+    return _safe_path_token(f"{args_.experiment}_{args_.method}_seed{args_.seed}_{digest}")
+
+
 def _experiment_metadata(args_, config, result_id="", result_dir=""):
+    experiment_group = getattr(args_, "experiment_group", "")
     return {
+        "experiment_group": experiment_group,
         "result_id": result_id,
         "result_dir": result_dir,
         "method": args_.method,
@@ -333,14 +368,16 @@ def run_experiment(args_):
 
     data_dir = get_data_dir(args_.experiment)
     incentive_config = build_incentive_config(args_)
+    experiment_group, group_dir = _experiment_group_dir(args_, incentive_config)
+    args_.experiment_group = experiment_group
     base_result_id = _base_result_id(args_, incentive_config)
-    result_dir = _reserve_result_dir(args_.results_root, base_result_id)
+    result_dir = _reserve_result_dir(group_dir, base_result_id)
     result_id = os.path.basename(result_dir)
 
     if "logs_root" in args_:
         logs_root = os.path.join(args_.logs_root, result_id)
     else:
-        logs_root = os.path.join(result_dir, "tensorboard")
+        logs_root = os.path.join(group_dir, "_tensorboard", _short_result_id(args_, result_id))
 
     print("==> Clients initialization..")
     clients = init_clients(
@@ -451,7 +488,7 @@ def run_experiment(args_):
         aggregator.save_state(save_root)
 
     metadata_fields = [
-        "result_id", "result_dir", "method", "mechanism", "dataset", "seed", "alpha", "beta", "gamma", "round_budget",
+        "experiment_group", "result_id", "result_dir", "method", "mechanism", "dataset", "seed", "alpha", "beta", "gamma", "round_budget",
         "total_budget", "sampling_rate", "ablation", "carbon_mode", "cost_mode",
         "availability_mode", "selection_rule"
     ]

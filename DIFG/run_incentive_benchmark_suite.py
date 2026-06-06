@@ -6,6 +6,7 @@ Example:
 Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
 """
 import argparse
+from datetime import datetime
 import os
 import subprocess
 import sys
@@ -27,7 +28,37 @@ def _csv_values(value, cast=str):
     return [cast(item.strip()) for item in value.split(",") if item.strip()]
 
 
-def _build_command(args, dataset, mechanism, seed, extra_args):
+def _safe_path_token(value):
+    return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "-" for ch in str(value))
+
+
+def _reserve_group_name(results_root, base_group_name):
+    candidate = os.path.join(results_root, base_group_name)
+    if not os.path.exists(candidate):
+        os.makedirs(candidate)
+        return base_group_name
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for repeat_idx in range(1, 1000):
+        repeated = f"{base_group_name}_repeat{repeat_idx:03d}_{timestamp}"
+        if not os.path.exists(os.path.join(results_root, repeated)):
+            os.makedirs(os.path.join(results_root, repeated))
+            return repeated
+
+    raise RuntimeError("Unable to reserve a non-overwriting experiment group directory.")
+
+
+def _make_group_name(args, dry_run=False):
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = args.experiment_name or "benchmark_suite"
+    base_group_name = _safe_path_token(f"{timestamp}_{name}")
+    if dry_run:
+        return base_group_name
+    os.makedirs(args.results_root, exist_ok=True)
+    return _reserve_group_name(args.results_root, base_group_name)
+
+
+def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args):
     command = [
         sys.executable,
         "run_experiment.py",
@@ -75,6 +106,8 @@ def _build_command(args, dataset, mechanism, seed, extra_args):
         str(args.max_clients),
         "--results_root",
         args.results_root,
+        "--experiment_group",
+        experiment_group,
     ]
     if args.target_accuracy > 0:
         command.extend(["--target_accuracy", str(args.target_accuracy)])
@@ -87,11 +120,16 @@ def run_suite(args, extra_args):
     datasets = _csv_values(args.datasets)
     seeds = _csv_values(args.seeds, int)
     mechanisms = _csv_values(args.mechanisms)
+    experiment_group = _make_group_name(args, dry_run=args.dry_run)
+    analysis_output_dir = os.path.join(args.output_dir, experiment_group)
+
+    print(f"Experiment group: {os.path.join(args.results_root, experiment_group)}", flush=True)
+    print(f"Analysis output: {analysis_output_dir}", flush=True)
 
     for dataset in datasets:
         for seed in seeds:
             for mechanism in mechanisms:
-                command = _build_command(args, dataset, mechanism, seed, extra_args)
+                command = _build_command(args, dataset, mechanism, seed, experiment_group, extra_args)
                 print(" ".join(command), flush=True)
                 if not args.dry_run:
                     subprocess.check_call(command, cwd=script_dir)
@@ -103,9 +141,9 @@ def run_suite(args, extra_args):
         sys.executable,
         "analyze_incentive_results.py",
         "--results_root",
-        args.results_root,
+        os.path.join(args.results_root, experiment_group),
         "--output_dir",
-        args.output_dir,
+        analysis_output_dir,
     ]
     print(" ".join(analysis_command), flush=True)
     if not args.dry_run:
@@ -139,6 +177,7 @@ def parse_args():
     parser.add_argument("--target_accuracy", type=float, default=0.0)
     parser.add_argument("--results_root", default="experiment_results")
     parser.add_argument("--output_dir", default="experiment_analysis")
+    parser.add_argument("--experiment_name", default="benchmark_suite")
     parser.add_argument("--skip_analysis", action="store_true")
     parser.add_argument("--dry_run", action="store_true")
     args, extra_args = parser.parse_known_args()

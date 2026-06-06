@@ -13,12 +13,18 @@ import matplotlib.pyplot as plt
 
 
 def _load_csvs(results_root, filename):
-    paths = sorted(glob.glob(os.path.join(results_root, "*", filename)))
+    one_level = glob.glob(os.path.join(results_root, "*", filename))
+    two_level = glob.glob(os.path.join(results_root, "*", "*", filename))
+    paths = sorted(set(one_level + two_level))
     frames = []
     for path in paths:
         frame = pd.read_csv(path)
         frame["source_path"] = path
         frame["source_result_id"] = os.path.basename(os.path.dirname(path))
+        relative_parent = os.path.relpath(os.path.dirname(path), results_root)
+        parts = relative_parent.split(os.sep)
+        if "experiment_group" not in frame:
+            frame["experiment_group"] = parts[0] if len(parts) > 1 else ""
         frames.append(frame)
     if not frames:
         return pd.DataFrame()

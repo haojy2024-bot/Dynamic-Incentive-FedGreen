@@ -17,6 +17,7 @@ python run_incentive_benchmark_suite.py \
     --seeds 1234,2024,3407,45231,9876 \
     --n_rounds 100 \
     --device cuda \
+    --experiment_name main_four_dataset_baselines \
     --results_root experiment_results \
     --output_dir experiment_analysis
 ```
@@ -115,20 +116,31 @@ Use `--ablation` with one of:
 
 ## Outputs
 
-Each run writes a unique parameterized folder under `--results_root`, for example
-`emnist_Incentive-FedGreen_Incentive-FedGreen_seed1234_a1.0_b0.5_g0.0_budget100.0_sr0.1_none_periodic_grouped_grouped_rank`.
+Each experiment entrypoint creates a timestamped batch folder under
+`--results_root`, for example
+`experiment_results/20260606-153012_benchmark_suite/`. Every single run inside
+that batch writes a unique folder derived from the run parameters, for example
+`experiment_results/20260606-153012_benchmark_suite/emnist_Incentive-FedGreen_Incentive-FedGreen_seed1234_a1.0_b0.5_g0.0_budget100.0_sr0.1_none_periodic_grouped_grouped_rank`.
+Overlong run folder names are compacted with a hash on Windows while full
+parameters remain available in the CSV metadata columns.
 This prevents runs with different dataset, method, mechanism, `alpha`, `beta`,
 `gamma`, budget, sampling rate, ablation, carbon mode, cost mode, availability
 mode, or selection rule from overwriting each other. If the exact same
 configuration is run again, the code appends a `_repeatNNN_YYYYMMDD-HHMMSS`
 suffix and preserves the older data.
 
+Use `--experiment_name beta_sensitivity` to make the batch folder easier to
+identify. The batch entrypoint also writes analysis outputs to the matching
+folder under `--output_dir`, for example
+`experiment_analysis/20260606-153012_beta_sensitivity/`.
+
 - `global_rounds.csv`: round-level accuracy, carbon, payment, welfare, fairness.
 - `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`, `c_i`, `p_i`, payment, utility, carbon.
 - `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment, welfare, participation Gini.
-- `tensorboard/`: TensorBoard event logs for the same run. If `--logs_root` is
-  provided, logs are still written into a child folder named by the unique
-  `result_id`.
+- `_tensorboard/`: TensorBoard event logs for runs in the same batch. Default
+  log folder names use a short hash to avoid long Windows paths. If
+  `--logs_root` is provided, logs are still written into a child folder named by
+  the unique `result_id`.
 
 Analyze all runs and generate property-validation figures:
 

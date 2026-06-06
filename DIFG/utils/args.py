@@ -277,6 +277,18 @@ def parse_args(args_list=None):
         default="experiment_results"
     )
     parser.add_argument(
+        "--experiment_group",
+        help="experiment batch folder under results_root; if omitted, a timestamped folder is created",
+        type=str,
+        default=""
+    )
+    parser.add_argument(
+        "--experiment_name",
+        help="human-readable name used when auto-generating the experiment batch folder",
+        type=str,
+        default=""
+    )
+    parser.add_argument(
         "--target_accuracy",
         help="target accuracy used for summary carbon-to-target metrics",
         type=float,
