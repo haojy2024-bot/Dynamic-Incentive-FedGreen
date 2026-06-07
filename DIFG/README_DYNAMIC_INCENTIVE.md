@@ -146,9 +146,14 @@ Analyze all runs and generate property-validation figures:
 
 ```bash
 python analyze_incentive_results.py \
-    --results_root experiment_results \
-    --output_dir experiment_analysis
+    --results_root experiment_results/20260606-153012_beta_sensitivity \
+    --output_dir experiment_analysis \
+    --analysis_group 20260606-153012_beta_sensitivity
 ```
+
+If `--analysis_group` is omitted and `--results_root` points to one experiment
+batch folder, the analysis script uses that batch folder name automatically.
+Repeated analysis runs preserve older outputs by appending a repeat suffix.
 
 The analysis script produces Spearman correlations for the 4.6 properties and
 figures for `g_i` vs `p_i`, `d_i` vs `p_i`, carbon curves, accuracy curves, and

@@ -12,6 +12,10 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 
+def _safe_path_token(value):
+    return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "-" for ch in str(value))
+
+
 def _load_csvs(results_root, filename):
     one_level = glob.glob(os.path.join(results_root, "*", filename))
     two_level = glob.glob(os.path.join(results_root, "*", "*", filename))
@@ -46,6 +50,27 @@ def _reserve_output_dir(output_dir):
             return repeated
 
     raise RuntimeError("Unable to reserve a non-overwriting analysis directory.")
+
+
+def _looks_like_result_group(results_root):
+    if glob.glob(os.path.join(results_root, "*", "summary.csv")):
+        return True
+    if glob.glob(os.path.join(results_root, "*", "global_rounds.csv")):
+        return True
+    if glob.glob(os.path.join(results_root, "*", "client_rounds.csv")):
+        return True
+    return False
+
+
+def _resolve_analysis_output_dir(results_root, output_dir, analysis_group="", analysis_name="analysis"):
+    if analysis_group:
+        group = _safe_path_token(analysis_group)
+    elif _looks_like_result_group(results_root):
+        group = _safe_path_token(os.path.basename(os.path.normpath(results_root)))
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        group = _safe_path_token(f"{timestamp}_{analysis_name or 'analysis'}")
+    return _reserve_output_dir(os.path.join(output_dir, group))
 
 
 def _coerce_numeric(df, columns):
@@ -127,8 +152,8 @@ def _save_pareto(df, output_path):
     plt.close()
 
 
-def analyze(results_root, output_dir):
-    output_dir = _reserve_output_dir(output_dir)
+def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis"):
+    output_dir = _resolve_analysis_output_dir(results_root, output_dir, analysis_group, analysis_name)
     print(f"Saving analysis outputs to {output_dir}", flush=True)
     client_df = _load_csvs(results_root, "client_rounds.csv")
     global_df = _load_csvs(results_root, "global_rounds.csv")
@@ -219,8 +244,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--results_root", default="experiment_results")
     parser.add_argument("--output_dir", default="experiment_analysis")
+    parser.add_argument("--analysis_group", default="")
+    parser.add_argument("--analysis_name", default="analysis")
     args = parser.parse_args()
-    analyze(args.results_root, args.output_dir)
+    analyze(args.results_root, args.output_dir, args.analysis_group, args.analysis_name)
 
 
 if __name__ == "__main__":

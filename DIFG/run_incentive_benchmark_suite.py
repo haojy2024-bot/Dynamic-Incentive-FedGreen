@@ -143,7 +143,9 @@ def run_suite(args, extra_args):
         "--results_root",
         os.path.join(args.results_root, experiment_group),
         "--output_dir",
-        analysis_output_dir,
+        args.output_dir,
+        "--analysis_group",
+        experiment_group,
     ]
     print(" ".join(analysis_command), flush=True)
     if not args.dry_run:
