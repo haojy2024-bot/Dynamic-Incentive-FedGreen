@@ -17,9 +17,7 @@ python run_incentive_benchmark_suite.py \
     --seeds 1234,2024,3407,45231,9876 \
     --n_rounds 100 \
     --device cuda \
-    --experiment_name main_four_dataset_baselines \
-    --results_root experiment_results \
-    --output_dir experiment_analysis
+    --experiment_name full_4datasets
 ```
 
 Use `--dry_run` to print the exact commands without launching training. Extra
@@ -116,44 +114,59 @@ Use `--ablation` with one of:
 
 ## Outputs
 
-Each experiment entrypoint creates a timestamped batch folder under
-`--results_root`, for example
-`experiment_results/20260606-153012_benchmark_suite/`. Every single run inside
-that batch writes a unique folder derived from the run parameters, for example
-`experiment_results/20260606-153012_benchmark_suite/emnist_Incentive-FedGreen_Incentive-FedGreen_seed1234_a1.0_b0.5_g0.0_budget100.0_sr0.1_none_periodic_grouped_grouped_rank`.
-Overlong run folder names are compacted with a hash on Windows while full
-parameters remain available in the CSV metadata columns.
-This prevents runs with different dataset, method, mechanism, `alpha`, `beta`,
-`gamma`, budget, sampling rate, ablation, carbon mode, cost mode, availability
-mode, or selection rule from overwriting each other. If the exact same
-configuration is run again, the code appends a `_repeatNNN_YYYYMMDD-HHMMSS`
-suffix and preserves the older data.
+The benchmark entrypoint creates one timestamped experiment package under
+`--results_root`, for example:
 
-Use `--experiment_name beta_sensitivity` to make the batch folder easier to
-identify. The batch entrypoint also writes analysis outputs to the matching
-folder under `--output_dir`, for example
-`experiment_analysis/20260606-153012_beta_sensitivity/`.
+```text
+experiment_results/
+  20260610-153012_full_4datasets/
+    manifest.json
+    commands.txt
+    index.csv
+    emnist/
+      seed1234/
+        Incentive-FedGreen/
+          metrics.csv
+          global_rounds.csv
+          client_rounds.csv
+          summary.csv
+          config.json
+          metrics.json
+          tensorboard/
+    _analysis/
+      summary_all_runs.csv
+      global_rounds_all_runs.csv
+      client_rounds_all_runs.csv
+      analysis_sources.csv
+      figure_data/
+      figures/
+```
 
-- `global_rounds.csv`: round-level accuracy, carbon, payment, welfare, fairness.
+Use `--experiment_name seed1234_4datasets` to make the package folder easy to
+identify. Single-run artifacts are grouped by `dataset/seed/mechanism`. If the
+same run is repeated inside the same package, a `_repeatNNN_YYYYMMDD-HHMMSS`
+suffix is appended and older data is preserved.
+
+- `manifest.json`: batch-level datasets, mechanisms, seeds, arguments, and output paths.
+- `commands.txt`: exact `run_experiment.py` commands launched by the suite.
+- `index.csv`: one row per completed run with paths to its artifacts.
+- `metrics.csv` / `global_rounds.csv`: round-level accuracy, carbon, payment, welfare, fairness.
 - `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`, `c_i`, `p_i`, payment, utility, carbon.
 - `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment, welfare, participation Gini.
-- `_tensorboard/`: TensorBoard event logs for runs in the same batch. Default
-  log folder names use a short hash to avoid long Windows paths. If
-  `--logs_root` is provided, logs are still written into a child folder named by
-  the unique `result_id`.
+- `config.json`: arguments and incentive configuration for the run.
+- `metrics.json`: APDP-style reproducible data package for the run.
+- `tensorboard/`: TensorBoard event logs for that run.
 
 Analyze all runs and generate property-validation figures:
 
 ```bash
 python analyze_incentive_results.py \
-    --results_root experiment_results/20260606-153012_beta_sensitivity \
-    --output_dir experiment_analysis \
-    --analysis_group 20260606-153012_beta_sensitivity
+    --results_root experiment_results/20260610-153012_full_4datasets \
+    --output_dir experiment_results/20260610-153012_full_4datasets/_analysis
 ```
 
-If `--analysis_group` is omitted and `--results_root` points to one experiment
-batch folder, the analysis script uses that batch folder name automatically.
-Repeated analysis runs preserve older outputs by appending a repeat suffix.
+Repeated analysis runs preserve older outputs under
+`_analysis/repeatNNN_YYYYMMDD-HHMMSS/`.
 
 The analysis script produces Spearman correlations for the 4.6 properties and
 figures for `g_i` vs `p_i`, `d_i` vs `p_i`, carbon curves, accuracy curves, and
@@ -162,3 +175,14 @@ sensitivity, gamma fairness sensitivity, and per-client participation counts.
 It also generates paper-facing comparison figures including accuracy-carbon
 Pareto scatter plots and bar charts for final accuracy, total carbon, carbon per
 accuracy, total payment, and participation Gini.
+
+To locate one run, use:
+
+```bash
+cat experiment_results/20260610-153012_full_4datasets/index.csv
+ls experiment_results/20260610-153012_full_4datasets/cifar10/seed1234/Incentive-FedGreen
+```
+
+To add FEMNIST later, run a new suite with the same `--results_root` but a clear
+new `--experiment_name`, then analyze the new package or combine packages from
+their saved CSVs.

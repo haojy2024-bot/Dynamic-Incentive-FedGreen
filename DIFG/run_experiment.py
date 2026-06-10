@@ -12,6 +12,7 @@ This file can also be imported as a module and contains the following function:
 import random
 import csv
 import hashlib
+import json
 import numpy as np
 from datetime import datetime
 
@@ -216,6 +217,36 @@ def _write_csv(path, fieldnames, rows):
         writer.writerows(rows)
 
 
+def _append_csv(path, fieldnames, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_header = not os.path.exists(path)
+    with open(path, "a", newline="") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction="ignore")
+        if write_header:
+            writer.writeheader()
+        writer.writerow(row)
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if hasattr(value, "__dict__"):
+        return _json_safe(vars(value))
+    return value
+
+
+def _write_json(path, payload):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as jsonfile:
+        json.dump(_json_safe(payload), jsonfile, indent=2, sort_keys=True)
+
+
 def _safe_path_token(value):
     token = str(value)
     for char in ['/', '\\', ':', '*', '?', '"', '<', '>', '|', ' ']:
@@ -243,17 +274,16 @@ def _base_result_id(args_, config):
     return "_".join(_safe_path_token(part) for part in parts)
 
 
-def _reserve_result_dir(results_root, base_result_id):
-    os.makedirs(results_root, exist_ok=True)
-    base_result_id = _compact_result_id(base_result_id)
-    candidate = os.path.join(results_root, base_result_id)
+def _reserve_result_dir(parent_dir, result_name):
+    os.makedirs(parent_dir, exist_ok=True)
+    candidate = os.path.join(parent_dir, result_name)
     if not os.path.exists(candidate):
         os.makedirs(candidate)
         return candidate
 
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for repeat_idx in range(1, 1000):
-        repeated = os.path.join(results_root, f"{base_result_id}_repeat{repeat_idx:03d}_{timestamp}")
+        repeated = os.path.join(parent_dir, f"{result_name}_repeat{repeat_idx:03d}_{timestamp}")
         if not os.path.exists(repeated):
             os.makedirs(repeated)
             return repeated
@@ -278,6 +308,11 @@ def _base_experiment_group(args_, config):
 
 def _experiment_group_dir(args_, config):
     group = getattr(args_, "experiment_group", "")
+    if group == ".":
+        group_dir = args_.results_root
+        group = os.path.basename(os.path.normpath(group_dir))
+        os.makedirs(group_dir, exist_ok=True)
+        return _safe_path_token(group), group_dir
     if not group:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         group = f"{timestamp}_{_base_experiment_group(args_, config)}"
@@ -287,9 +322,12 @@ def _experiment_group_dir(args_, config):
     return group, group_dir
 
 
-def _short_result_id(args_, result_id):
-    digest = hashlib.md5(result_id.encode("utf-8")).hexdigest()[:8]
-    return _safe_path_token(f"{args_.experiment}_{args_.method}_seed{args_.seed}_{digest}")
+def _single_run_parent_dir(group_dir, args_):
+    return os.path.join(
+        group_dir,
+        _safe_path_token(args_.experiment),
+        _safe_path_token(f"seed{args_.seed}")
+    )
 
 
 def _experiment_metadata(args_, config, result_id="", result_dir=""):
@@ -370,14 +408,14 @@ def run_experiment(args_):
     incentive_config = build_incentive_config(args_)
     experiment_group, group_dir = _experiment_group_dir(args_, incentive_config)
     args_.experiment_group = experiment_group
-    base_result_id = _base_result_id(args_, incentive_config)
-    result_dir = _reserve_result_dir(group_dir, base_result_id)
+    result_parent_dir = _single_run_parent_dir(group_dir, args_)
+    result_dir = _reserve_result_dir(result_parent_dir, _safe_path_token(incentive_config.mechanism))
     result_id = os.path.basename(result_dir)
 
     if "logs_root" in args_:
         logs_root = os.path.join(args_.logs_root, result_id)
     else:
-        logs_root = os.path.join(group_dir, "_tensorboard", _short_result_id(args_, result_id))
+        logs_root = os.path.join(result_dir, "tensorboard")
 
     print("==> Clients initialization..")
     clients = init_clients(
@@ -510,9 +548,54 @@ def run_experiment(args_):
         "social_welfare", "participation_gini", "min_group_participation",
         "target_accuracy", "target_round", "target_carbon"
     ]
+    summary = _summarize_run(args_, incentive_config, global_rows, client_rows, clients)
+    config_payload = {
+        "args": vars(args_),
+        "incentive_config": vars(incentive_config),
+        "result": {
+            "experiment_group": experiment_group,
+            "result_id": result_id,
+            "result_dir": result_dir,
+            "group_dir": group_dir,
+        },
+    }
+    metrics_payload = {
+        "config": config_payload,
+        "global_rounds": global_rows,
+        "client_rounds": client_rows,
+        "summary": summary,
+    }
+
+    _write_csv(os.path.join(result_dir, "metrics.csv"), global_fields, global_rows)
     _write_csv(os.path.join(result_dir, "global_rounds.csv"), global_fields, global_rows)
     _write_csv(os.path.join(result_dir, "client_rounds.csv"), client_fields, client_rows)
-    _write_csv(os.path.join(result_dir, "summary.csv"), summary_fields, [_summarize_run(args_, incentive_config, global_rows, client_rows, clients)])
+    _write_csv(os.path.join(result_dir, "summary.csv"), summary_fields, [summary])
+    _write_json(os.path.join(result_dir, "config.json"), config_payload)
+    _write_json(os.path.join(result_dir, "metrics.json"), metrics_payload)
+
+    index_fields = [
+        "experiment_group", "dataset", "seed", "mechanism", "method",
+        "result_id", "result_dir", "metrics_csv", "client_rounds_csv",
+        "summary_csv", "config_json", "metrics_json"
+    ]
+    _append_csv(
+        os.path.join(group_dir, "index.csv"),
+        index_fields,
+        {
+            "experiment_group": experiment_group,
+            "dataset": args_.experiment,
+            "seed": args_.seed,
+            "mechanism": incentive_config.mechanism,
+            "method": args_.method,
+            "result_id": result_id,
+            "result_dir": result_dir,
+            "metrics_csv": os.path.join(result_dir, "metrics.csv"),
+            "client_rounds_csv": os.path.join(result_dir, "client_rounds.csv"),
+            "summary_csv": os.path.join(result_dir, "summary.csv"),
+            "config_json": os.path.join(result_dir, "config.json"),
+            "metrics_json": os.path.join(result_dir, "metrics.json"),
+        }
+    )
 
     return tr_acc, tr_round, test_acc, test_round, carbonEmmited
 

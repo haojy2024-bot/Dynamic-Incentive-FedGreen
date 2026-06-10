@@ -17,9 +17,7 @@ def _safe_path_token(value):
 
 
 def _load_csvs(results_root, filename):
-    one_level = glob.glob(os.path.join(results_root, "*", filename))
-    two_level = glob.glob(os.path.join(results_root, "*", "*", filename))
-    paths = sorted(set(one_level + two_level))
+    paths = sorted(set(glob.glob(os.path.join(results_root, "**", filename), recursive=True)))
     frames = []
     for path in paths:
         frame = pd.read_csv(path)
@@ -35,7 +33,7 @@ def _load_csvs(results_root, filename):
     return pd.concat(frames, ignore_index=True)
 
 
-def _reserve_output_dir(output_dir):
+def _reserve_output_dir(output_dir, repeat_inside=False):
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
         return output_dir
@@ -44,7 +42,8 @@ def _reserve_output_dir(output_dir):
 
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for repeat_idx in range(1, 1000):
-        repeated = f"{output_dir}_repeat{repeat_idx:03d}_{timestamp}"
+        repeated_name = f"repeat{repeat_idx:03d}_{timestamp}"
+        repeated = os.path.join(output_dir, repeated_name) if repeat_inside else f"{output_dir}_{repeated_name}"
         if not os.path.exists(repeated):
             os.makedirs(repeated)
             return repeated
@@ -53,16 +52,18 @@ def _reserve_output_dir(output_dir):
 
 
 def _looks_like_result_group(results_root):
-    if glob.glob(os.path.join(results_root, "*", "summary.csv")):
+    if glob.glob(os.path.join(results_root, "**", "summary.csv"), recursive=True):
         return True
-    if glob.glob(os.path.join(results_root, "*", "global_rounds.csv")):
+    if glob.glob(os.path.join(results_root, "**", "global_rounds.csv"), recursive=True):
         return True
-    if glob.glob(os.path.join(results_root, "*", "client_rounds.csv")):
+    if glob.glob(os.path.join(results_root, "**", "client_rounds.csv"), recursive=True):
         return True
     return False
 
 
 def _resolve_analysis_output_dir(results_root, output_dir, analysis_group="", analysis_name="analysis"):
+    if os.path.basename(os.path.normpath(output_dir)) == "_analysis":
+        return _reserve_output_dir(output_dir, repeat_inside=True)
     if analysis_group:
         group = _safe_path_token(analysis_group)
     elif _looks_like_result_group(results_root):
@@ -113,9 +114,10 @@ def _line_plot_data(df, x, y, group):
         line_df = group_df.groupby(x)[y].mean().reset_index()
         line_df[group] = label
         line_df["metric"] = y
-        rows.append(line_df[[group, x, "metric", y]])
+        line_df["value"] = line_df[y]
+        rows.append(line_df[[group, x, "metric", "value"]])
     if not rows:
-        return pd.DataFrame(columns=[group, x, "metric", y])
+        return pd.DataFrame(columns=[group, x, "metric", "value"])
     return pd.concat(rows, ignore_index=True)
 
 
@@ -134,7 +136,8 @@ def _save_summary_bar(df, metric, output_path):
         plt.savefig(dataset_path)
         plt.close()
     grouped["metric"] = metric
-    return grouped[["dataset", "mechanism", "metric", metric]]
+    grouped["value"] = grouped[metric]
+    return grouped[["dataset", "mechanism", "metric", "value"]]
 
 
 def _save_pareto(df, output_path):
@@ -154,6 +157,10 @@ def _save_pareto(df, output_path):
 
 def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis"):
     output_dir = _resolve_analysis_output_dir(results_root, output_dir, analysis_group, analysis_name)
+    figures_dir = os.path.join(output_dir, "figures")
+    figure_data_dir = os.path.join(output_dir, "figure_data")
+    os.makedirs(figures_dir, exist_ok=True)
+    os.makedirs(figure_data_dir, exist_ok=True)
     print(f"Saving analysis outputs to {output_dir}", flush=True)
     client_df = _load_csvs(results_root, "client_rounds.csv")
     global_df = _load_csvs(results_root, "global_rounds.csv")
@@ -173,7 +180,7 @@ def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis
 
     if not client_df.empty:
         selected = client_df[client_df["selected"] == 1].copy()
-        selected.to_csv(os.path.join(output_dir, "property_scatter_selected_clients.csv"), index=False)
+        selected.to_csv(os.path.join(figure_data_dir, "property_scatter_selected_clients.csv"), index=False)
         correlations = []
         group_keys = ["source_result_id", "method", "mechanism", "dataset", "alpha", "beta", "gamma", "ablation"]
         available_group_keys = [key for key in group_keys if key in selected]
@@ -187,15 +194,15 @@ def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis
                 "spearman_c_i_p_i": group["c_i"].corr(group["p_i"], method="spearman"),
             })
             correlations.append(row)
-        pd.DataFrame(correlations).to_csv(os.path.join(output_dir, "property_correlations.csv"), index=False)
+        pd.DataFrame(correlations).to_csv(os.path.join(figure_data_dir, "property_correlations.csv"), index=False)
 
-        _save_scatter(selected, "g_i", "p_i", os.path.join(output_dir, "property_1_carbon_vs_p.png"), color="group")
-        _save_scatter(selected, "d_i", "p_i", os.path.join(output_dir, "property_2_data_value_vs_p.png"), color="group")
-        _save_scatter(selected, "c_i", "p_i", os.path.join(output_dir, "property_cost_vs_p.png"), color="group")
+        _save_scatter(selected, "g_i", "p_i", os.path.join(figures_dir, "property_1_carbon_vs_p.png"), color="group")
+        _save_scatter(selected, "d_i", "p_i", os.path.join(figures_dir, "property_2_data_value_vs_p.png"), color="group")
+        _save_scatter(selected, "c_i", "p_i", os.path.join(figures_dir, "property_cost_vs_p.png"), color="group")
 
         fairness_keys = [key for key in ["source_result_id", "method", "mechanism", "dataset", "seed", "client_id", "group"] if key in client_df]
         fairness = client_df.groupby(fairness_keys)["selected"].sum().reset_index()
-        fairness.to_csv(os.path.join(output_dir, "participation_counts.csv"), index=False)
+        fairness.to_csv(os.path.join(figure_data_dir, "participation_counts.csv"), index=False)
 
     if not global_df.empty:
         line_sources = []
@@ -204,28 +211,33 @@ def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis
                 line_sources.append(_line_plot_data(global_df, "round", metric, "mechanism"))
         if line_sources:
             pd.concat(line_sources, ignore_index=True).to_csv(
-                os.path.join(output_dir, "line_plot_round_means.csv"),
+                os.path.join(figure_data_dir, "line_plot_round_means.csv"),
                 index=False
             )
-        _save_line(global_df, "round", "total_carbon", "mechanism", os.path.join(output_dir, "carbon_by_mechanism.png"))
-        _save_line(global_df, "round", "accuracy", "mechanism", os.path.join(output_dir, "accuracy_by_mechanism.png"))
+        _save_line(global_df, "round", "total_carbon", "mechanism", os.path.join(figures_dir, "carbon_by_mechanism.png"))
+        _save_line(global_df, "round", "accuracy", "mechanism", os.path.join(figures_dir, "accuracy_by_mechanism.png"))
         if "participation_gini" in global_df:
-            _save_line(global_df, "round", "participation_gini", "mechanism", os.path.join(output_dir, "fairness_gini_by_mechanism.png"))
+            _save_line(global_df, "round", "participation_gini", "mechanism", os.path.join(figures_dir, "fairness_gini_by_mechanism.png"))
 
     if not summary_df.empty:
         summary_df.to_csv(os.path.join(output_dir, "summary_all_runs.csv"), index=False)
-        _save_pareto(summary_df, os.path.join(output_dir, "pareto_accuracy_carbon.png"))
+        pareto_columns = [column for column in ["total_carbon", "final_accuracy", "mechanism", "dataset", "seed"] if column in summary_df]
+        summary_df[pareto_columns].to_csv(
+            os.path.join(figure_data_dir, "pareto_accuracy_carbon.csv"),
+            index=False
+        )
+        _save_pareto(summary_df, os.path.join(figures_dir, "pareto_accuracy_carbon.png"))
         bar_sources = [
-            _save_summary_bar(summary_df, "final_accuracy", os.path.join(output_dir, "bar_final_accuracy.png")),
-            _save_summary_bar(summary_df, "total_carbon", os.path.join(output_dir, "bar_total_carbon.png")),
-            _save_summary_bar(summary_df, "carbon_per_accuracy", os.path.join(output_dir, "bar_carbon_per_accuracy.png")),
-            _save_summary_bar(summary_df, "total_payment", os.path.join(output_dir, "bar_total_payment.png")),
-            _save_summary_bar(summary_df, "participation_gini", os.path.join(output_dir, "bar_participation_gini.png")),
+            _save_summary_bar(summary_df, "final_accuracy", os.path.join(figures_dir, "bar_final_accuracy.png")),
+            _save_summary_bar(summary_df, "total_carbon", os.path.join(figures_dir, "bar_total_carbon.png")),
+            _save_summary_bar(summary_df, "carbon_per_accuracy", os.path.join(figures_dir, "bar_carbon_per_accuracy.png")),
+            _save_summary_bar(summary_df, "total_payment", os.path.join(figures_dir, "bar_total_payment.png")),
+            _save_summary_bar(summary_df, "participation_gini", os.path.join(figures_dir, "bar_participation_gini.png")),
         ]
         bar_sources = [frame for frame in bar_sources if not frame.empty]
         if bar_sources:
             pd.concat(bar_sources, ignore_index=True).to_csv(
-                os.path.join(output_dir, "summary_bar_means.csv"),
+                os.path.join(figure_data_dir, "summary_bar_means.csv"),
                 index=False
             )
         if "beta" in summary_df and summary_df["beta"].notna().any():

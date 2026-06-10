@@ -7,7 +7,9 @@ Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
 """
 import argparse
 from datetime import datetime
+import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -32,30 +34,36 @@ def _safe_path_token(value):
     return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "-" for ch in str(value))
 
 
-def _reserve_group_name(results_root, base_group_name):
+def _resolve_path(path):
+    return path if os.path.isabs(path) else os.path.abspath(path)
+
+
+def _reserve_group_dir(results_root, base_group_name):
     candidate = os.path.join(results_root, base_group_name)
     if not os.path.exists(candidate):
         os.makedirs(candidate)
-        return base_group_name
+        return base_group_name, candidate
 
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for repeat_idx in range(1, 1000):
         repeated = f"{base_group_name}_repeat{repeat_idx:03d}_{timestamp}"
-        if not os.path.exists(os.path.join(results_root, repeated)):
-            os.makedirs(os.path.join(results_root, repeated))
-            return repeated
+        repeated_dir = os.path.join(results_root, repeated)
+        if not os.path.exists(repeated_dir):
+            os.makedirs(repeated_dir)
+            return repeated, repeated_dir
 
     raise RuntimeError("Unable to reserve a non-overwriting experiment group directory.")
 
 
-def _make_group_name(args, dry_run=False):
+def _make_group(args, dry_run=False):
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     name = args.experiment_name or "benchmark_suite"
     base_group_name = _safe_path_token(f"{timestamp}_{name}")
+    args.results_root = _resolve_path(args.results_root)
     if dry_run:
-        return base_group_name
+        return base_group_name, os.path.join(args.results_root, base_group_name)
     os.makedirs(args.results_root, exist_ok=True)
-    return _reserve_group_name(args.results_root, base_group_name)
+    return _reserve_group_dir(args.results_root, base_group_name)
 
 
 def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args):
@@ -105,9 +113,9 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args)
         "--max_clients",
         str(args.max_clients),
         "--results_root",
-        args.results_root,
-        "--experiment_group",
         experiment_group,
+        "--experiment_group",
+        ".",
     ]
     if args.target_accuracy > 0:
         command.extend(["--target_accuracy", str(args.target_accuracy)])
@@ -120,19 +128,44 @@ def run_suite(args, extra_args):
     datasets = _csv_values(args.datasets)
     seeds = _csv_values(args.seeds, int)
     mechanisms = _csv_values(args.mechanisms)
-    experiment_group = _make_group_name(args, dry_run=args.dry_run)
-    analysis_output_dir = os.path.join(args.output_dir, experiment_group)
+    experiment_group, experiment_group_dir = _make_group(args, dry_run=args.dry_run)
+    analysis_output_dir = os.path.join(experiment_group_dir, "_analysis")
 
-    print(f"Experiment group: {os.path.join(args.results_root, experiment_group)}", flush=True)
+    print(f"Experiment group: {experiment_group_dir}", flush=True)
     print(f"Analysis output: {analysis_output_dir}", flush=True)
+
+    commands = []
+    manifest = {
+        "experiment_group": experiment_group,
+        "experiment_group_dir": experiment_group_dir,
+        "analysis_output_dir": analysis_output_dir,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "datasets": datasets,
+        "seeds": seeds,
+        "mechanisms": mechanisms,
+        "n_rounds": args.n_rounds,
+        "device": args.device,
+        "args": vars(args),
+        "extra_args": extra_args,
+        "commands": commands,
+    }
 
     for dataset in datasets:
         for seed in seeds:
             for mechanism in mechanisms:
-                command = _build_command(args, dataset, mechanism, seed, experiment_group, extra_args)
-                print(" ".join(command), flush=True)
+                command = _build_command(args, dataset, mechanism, seed, experiment_group_dir, extra_args)
+                command_text = " ".join(shlex.quote(part) for part in command)
+                commands.append(command_text)
+                print(command_text, flush=True)
                 if not args.dry_run:
                     subprocess.check_call(command, cwd=script_dir)
+
+    if not args.dry_run:
+        with open(os.path.join(experiment_group_dir, "commands.txt"), "w", encoding="utf-8") as command_file:
+            command_file.write("\n".join(commands))
+            command_file.write("\n")
+        with open(os.path.join(experiment_group_dir, "manifest.json"), "w", encoding="utf-8") as manifest_file:
+            json.dump(manifest, manifest_file, indent=2, sort_keys=True)
 
     if args.skip_analysis:
         return
@@ -141,13 +174,11 @@ def run_suite(args, extra_args):
         sys.executable,
         "analyze_incentive_results.py",
         "--results_root",
-        os.path.join(args.results_root, experiment_group),
+        experiment_group_dir,
         "--output_dir",
-        args.output_dir,
-        "--analysis_group",
-        experiment_group,
+        analysis_output_dir,
     ]
-    print(" ".join(analysis_command), flush=True)
+    print(" ".join(shlex.quote(part) for part in analysis_command), flush=True)
     if not args.dry_run:
         subprocess.check_call(analysis_command, cwd=script_dir)
 

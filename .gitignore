@@ -1,0 +1,11 @@
+.pytest_cache/
+__pycache__/
+*.pyc
+
+DIFG/experiment_results/
+experiment_results/
+experiment_analysis/
+tmp_layout_results/
+
+events.out.tfevents.*
+*.log
