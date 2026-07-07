@@ -6,6 +6,8 @@ DIFG/experiment_results/
 experiment_results/
 experiment_analysis/
 tmp_layout_results/
+写作/
+实验结果/
 
 events.out.tfevents.*
 *.log
