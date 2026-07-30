@@ -1,4 +1,8 @@
 .pytest_cache/
+.agents/
+.codex/
+.codex-8-render/
+.codex-render-tmp/
 __pycache__/
 *.pyc
 
@@ -6,8 +10,12 @@ DIFG/experiment_results/
 experiment_results/
 experiment_analysis/
 tmp_layout_results/
+journal_templates/
+tools/
 写作/
+参考文献/
 实验结果/
 
 events.out.tfevents.*
 *.log
+*.md
