@@ -192,6 +192,15 @@ def build_incentive_config(args_):
         fptas_additive_tolerance=args_.fptas_additive_tolerance,
         adaptive_fptas=not args_.fixed_fptas_epsilon,
         carbon_utility_scale=args_.carbon_utility_scale,
+        oort_exploration_rate=args_.oort_exploration_rate,
+        oort_system_penalty=args_.oort_system_penalty,
+        oort_preferred_duration=args_.oort_preferred_duration,
+        oort_pacer_step=args_.oort_pacer_step,
+        oort_pacer_window=args_.oort_pacer_window,
+        oort_duration_ema=args_.oort_duration_ema,
+        cafe_utility_weight=args_.cafe_utility_weight,
+        cafe_carbon_budget_ratio=args_.cafe_carbon_budget_ratio,
+        cafe_initial_queue=args_.cafe_initial_queue,
     )
 
 
@@ -208,9 +217,17 @@ def configure_clients_for_incentives(clients, config, seed):
     download_profiles = [5.0, 10.0, 20.0]
 
     sample_counts = [client.n_train_samples for client in clients]
+    client_labels = [_labels_from_dataset(client.train_iterator.dataset) for client in clients]
     entropies = [_label_entropy(client.train_iterator.dataset) for client in clients]
     normalized_samples = _normalize(sample_counts)
     normalized_entropies = _normalize(entropies)
+    observed_labels = sorted({
+        label.item() if hasattr(label, "item") else label
+        for labels in client_labels
+        for label in labels
+    })
+    label_to_index = {label: index for index, label in enumerate(observed_labels)}
+    median_samples = max(float(np.median(sample_counts)), 1.0)
 
     for idx, client in enumerate(clients):
         profile_idx = idx % len(carbon_profiles)
@@ -244,6 +261,22 @@ def configure_clients_for_incentives(clients, config, seed):
             fixed_model_size=config.fixed_model_size,
             fixed_carbon=config.fixed_carbon,
         )
+        signature = np.zeros(max(len(observed_labels), 1), dtype=float)
+        for label in client_labels[idx]:
+            key = label.item() if hasattr(label, "item") else label
+            signature[label_to_index[key]] += 1.0
+        if signature.sum() > 0:
+            signature /= signature.sum()
+        client.data_signature = signature.tolist()
+        compute_factor = max(float(sample_counts[idx]) / median_samples, 0.1)
+        communication_factor = 0.5 * (
+            41.0 / max(client.upload_rate, 1e-12)
+            + 10.0 / max(client.download_rate, 1e-12)
+        )
+        client.oort_estimated_duration = compute_factor + communication_factor
+        client.oort_statistical_utility = 0.0
+        client.oort_last_selected_round = 0
+        client.oort_explored = False
 
 
 def _array_fingerprint(values):
@@ -465,6 +498,16 @@ def _experiment_metadata(
         "fptas_additive_tolerance": config.fptas_additive_tolerance,
         "adaptive_fptas": int(config.adaptive_fptas),
         "carbon_utility_scale": config.carbon_utility_scale,
+        "baseline_variant": config.baseline_variant,
+        "oort_exploration_rate": config.oort_exploration_rate,
+        "oort_system_penalty": config.oort_system_penalty,
+        "oort_preferred_duration": config.oort_preferred_duration,
+        "oort_pacer_step": config.oort_pacer_step,
+        "oort_pacer_window": config.oort_pacer_window,
+        "oort_duration_ema": config.oort_duration_ema,
+        "cafe_utility_weight": config.cafe_utility_weight,
+        "cafe_carbon_budget_ratio": config.cafe_carbon_budget_ratio,
+        "cafe_initial_queue": config.cafe_initial_queue,
     }
 
 
@@ -527,6 +570,10 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "min_availability_conditioned_rate": min(availability_conditioned_rates or [0.0]),
         "final_budget_queue": final.get("budget_queue", 0.0),
         "final_mean_participation_queue": final.get("mean_participation_queue", 0.0),
+        "final_cafe_carbon_queue": final.get("cafe_carbon_queue", 0.0),
+        "cafe_effective_carbon_budget": final.get("cafe_effective_carbon_budget", 0.0),
+        "cafe_effective_carbon_cost_budget": final.get("cafe_effective_carbon_cost_budget", 0.0),
+        "final_oort_preferred_duration": final.get("oort_preferred_duration_current", 0.0),
         "target_accuracy": args_.target_accuracy,
         "target_round": target_round,
         "target_carbon": target_carbon,
@@ -543,6 +590,10 @@ def _result_fieldnames():
         "selection_rule", "platform_value_max", "saturation_xi", "platform_carbon_weight",
         "lyapunov_nu", "average_budget", "min_participation_rate", "fptas_epsilon",
         "fptas_additive_tolerance", "adaptive_fptas", "carbon_utility_scale",
+        "baseline_variant", "oort_exploration_rate", "oort_system_penalty",
+        "oort_preferred_duration", "oort_pacer_step", "oort_pacer_window",
+        "oort_duration_ema", "cafe_utility_weight", "cafe_carbon_budget_ratio",
+        "cafe_initial_queue",
     ]
     global_fields = [
         "round", *metadata_fields, "accuracy", "loss", "train_accuracy", "train_loss",
@@ -556,6 +607,10 @@ def _result_fieldnames():
         "fptas_kappa", "scaled_selection_objective", "selection_objective",
         "selection_candidates", "available_clients", "feasible_clients",
         "selection_capacity", "effective_round_budget", "solver_payment", "selected_clients",
+        "cafe_carbon_queue_before", "cafe_carbon_queue_after", "cafe_carbon_queue",
+        "cafe_average_carbon_cost", "cafe_effective_carbon_budget",
+        "cafe_effective_carbon_cost_budget",
+        "oort_preferred_duration_current",
     ]
     client_fields = [
         "round", *metadata_fields, "client_id", "selected", "available", "selection_outcome",
@@ -566,6 +621,9 @@ def _result_fieldnames():
         "carbon_cost", "green_score", "fairness_bonus", "marginal_weight",
         "linearized_value", "drift_value", "drift_value_positive", "ir_feasible",
         "budget_feasible", "positive_objective", "solver_feasible",
+        "selection_policy", "selection_score", "payment_applicable",
+        "statistical_utility", "estimated_duration", "exploration_bonus",
+        "oort_explored", "cafe_marginal_value", "carbon_budget_feasible",
         "participation_queue_before", "participation_queue_after", "participation_queue",
         "availability_count", "availability_conditioned_rate", "selected_count_before",
         "selected_count_after", "selected_count",
@@ -575,7 +633,10 @@ def _result_fieldnames():
         "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
         "social_welfare", "participation_gini", "min_group_participation",
         "min_availability_conditioned_rate", "final_budget_queue",
-        "final_mean_participation_queue", "target_accuracy", "target_round", "target_carbon",
+        "final_mean_participation_queue", "final_cafe_carbon_queue",
+        "cafe_effective_carbon_budget", "cafe_effective_carbon_cost_budget",
+        "final_oort_preferred_duration",
+        "target_accuracy", "target_round", "target_carbon",
     ]
     return global_fields, client_fields, summary_fields
 

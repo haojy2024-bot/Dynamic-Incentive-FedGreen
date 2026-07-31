@@ -14,7 +14,7 @@ Set-Location C:\Users\Hao\Documents\Codex\Dynamic-Incentive-FedGreen\DIFG
 
 | 研究问题 | 对应论文结构 | 核心比较 | 必须报告的证据 |
 | --- | --- | --- | --- |
-| RQ1：DICFL 是否改善模型性能与物理碳排放之间的权衡 | 公式（15）、式（27）至式（30） | 八种端到端机制 | 固定轮数精度、总物理碳排放、精度目标达成率、达到目标所需碳排放、Pareto 图 |
+| RQ1：DICFL 是否改善模型性能与物理碳排放之间的权衡 | 公式（15）、式（27）至式（30） | 四个外部基线与两个本文方法 | 固定轮数精度、总物理碳排放、精度目标达成率、达到目标所需碳排放、Pareto 图 |
 | RQ2：支付规则是否形成可解释的客户端响应与个体理性闭环 | 式（17）至式（19）、候选集式（33） | 完整机制与去数据奖励、去碳惩罚、去个体理性版本 | 候选训练强度、候选支付、候选效用、IR 通过率、选择率和分组结果 |
 | RQ3：主选择算法的最优性来源是否得到经验支持 | 问题（38）、命题1 | 精确线性背包、FPTAS、收益密度排序、概率选择 | 线性目标最优差距、精确非线性单轮目标差距、可行率、运行时间、命题1误差界核验 |
 | RQ4：预算和可用性感知参与队列是否产生预期的长期行为 | 式（35）至式（37）、命题2 | 固定精度与自适应精度、不同预算节奏、不同最低参与率 | 预算队列、客户端参与队列、条件选择率缺口、时间平均支付、队列终值与训练长度之比 |
@@ -139,15 +139,48 @@ python .\run_incentive_benchmark_suite.py `
 
 S0 结果不得进入论文表格或图形。
 
+Oort 和 CAFE 完成同口径接入后，应再对正式六方法矩阵进行一次批量入口检查：
+
+```powershell
+python .\run_incentive_benchmark_suite.py `
+    --datasets emnist `
+    --seeds 1234 `
+    --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Incentive-FedGreen,Fair-Incentive-FedGreen" `
+    --n_rounds 2 `
+    --device cpu `
+    --sampling_rate 0.2 `
+    --max_clients 20 `
+    --round_budget 100 `
+    --total_budget 200 `
+    --oort_exploration_rate 0.2 `
+    --oort_system_penalty 2.0 `
+    --oort_pacer_step 0.1 `
+    --oort_pacer_window 5 `
+    --cafe_utility_weight 1.0 `
+    --cafe_carbon_budget_ratio 0.7 `
+    --cafe_initial_queue 0.1 `
+    --experiment_name s0_six_method_matrix_dryrun `
+    --dry_run `
+    --skip_analysis `
+    -- `
+    --local_steps 1 `
+    --p_min 0.2 `
+    --p_max 1.0 `
+    --payment_base 0 `
+    --average_budget 100
+```
+
+该命令只检查任务矩阵是否完整生成。随后删除 `--dry_run --skip_analysis`，将实验名改为 `s0_six_method_matrix_smoke`，完成六种方法各两轮的真实流程检查。六个任务全部完成并通过结果模式核对后，方可启动S2。
+
 ## 6. S1：收敛与任务难度预实验
 
-预实验只使用不含支付机制的参考方法，以避免按照拟议方法的结果调参。建议先运行 `FedAvg-Random`、`FjORD` 和 `FedGreen`，种子固定为 `777`：
+预实验只使用不含支付机制的参考方法，以避免按照拟议方法的结果调参。收敛参数冻结阶段使用当前已经同口径实现的 `FedAvg-Random` 和 `FedGreen`，种子固定为 `777`：
 
 ```powershell
 python .\run_incentive_benchmark_suite.py `
     --datasets "emnist,cifar10" `
     --seeds 777 `
-    --mechanisms "FedAvg-Random,FjORD,FedGreen" `
+    --mechanisms "FedAvg-Random,FedGreen" `
     --n_rounds 100 `
     --n_learners 1 `
     --bz 64 `
@@ -169,32 +202,40 @@ python .\run_incentive_benchmark_suite.py `
 
 ## 7. S2：端到端主对比
 
-### 7.1 基线分层
+### 7.1 正式比较方法
 
-当前可由同一动态训练和结果记录路径直接比较的八种机制为：
+主结果表只保留四个外部基线，并与核心机制和公平扩展进行比较：
 
-| 层级 | 机制 | 实验作用 |
+| 类型 | 机制 | 实验作用 |
 | --- | --- | --- |
-| 随机训练参考 | `FedAvg-Random` | 固定完整模型和随机客户端选择 |
-| 模型规模参考 | `FjORD` | 仅使用有序丢弃模型规模机制 |
-| 绿色模型适配 | `FedGreen` | 碳感知训练强度或模型规模适配，不支付 |
-| 单目标选择 | `LowCarbon-First` | 检验纯低碳优先的精度与覆盖代价 |
-| 单目标选择 | `DataValue-First` | 检验纯数据价值优先的碳与成本代价 |
-| 多因素无支付 | `CarbonAware-Selection` | 检验碳感知选择本身，不含激励闭环 |
-| 核心机制 | `Incentive-FedGreen` | 支付诱导、IR、预算与 FPTAS 选择 |
-| 公平扩展 | `Fair-Incentive-FedGreen` | 增加公平支付与可用性感知参与队列 |
+| 外部基线 | `FedAvg-Random` | 随机客户端选择和固定完整模型训练，给出基础参考 |
+| 外部基线 | `Oort` | 代表数据效用与系统能力导向的客户端选择 |
+| 外部基线 | `FedGreen` | 代表碳感知训练强度或模型规模适配，不包含支付机制 |
+| 外部基线 | `CAFE` | 代表碳预算约束下的动态组合选择 |
+| 本文方法 | `Incentive-FedGreen` | 支付诱导、个体理性、预算约束与 FPTAS 选择 |
+| 本文方法 | `Fair-Incentive-FedGreen` | 在核心机制上增加公平支付与可用性感知参与队列 |
 
-论文第5章目前还列出 FedProx 和 FedCS。它们只有在接入相同的客户端可用性、训练强度、物理碳核算、客户端数量限制和统一结果模式后，才可进入同一主表。直接运行旧代码中的 `FedProx` 不等于完成了这一匹配；FedCS 当前也未实现为同口径基线。正式稿应在“补齐同口径实现”和“从主表删除并说明范围”之间二选一。
+`FjORD`、`LowCarbon-First`、`DataValue-First` 和 `CarbonAware-Selection` 不进入正式主结果表。其中，`FjORD` 可用于检验动态模型规模的独立作用，其余三种方法可作为机制诊断或消融参考。它们的结果不得被表述为四个外部基线的一部分。
+
+Oort 和 CAFE 作为选择策略接入当前统一实验管线，而不是复制原论文报告值。六种正式比较方法共享数据划分、候选客户端可用状态、每轮容量、训练轮数、本地优化器、模型骨干、物理碳核算边界和结果模式。Oort 不使用支付和公平队列，依据历史训练损失、预计执行时长、时效不确定性与探索比例选择客户端；CAFE 不使用客户端支付，采用客户端标签分布签名近似原方法的探测梯度代表性，并在容量约束下贪心求解代表性效用与碳赤字队列之间的权衡。因此，二者分别在结果元数据中标记为 `oort_adapted_common_client_environment` 和 `cafe_adapted_cardinality_greedy`。论文表格应写为“Oort (adapted)”和“CAFE (adapted)”，不得声称完整复现原系统。
+
+正式主实验开始前，先运行以下门禁命令；只有输出 `baseline gate: ready` 且退出码为零时，才可执行第7.2节命令：
+
+```powershell
+python -c "from incentive import INCENTIVE_MECHANISMS; required={'FedAvg-Random','Oort','FedGreen','CAFE','Incentive-FedGreen','Fair-Incentive-FedGreen'}; missing=sorted(required-INCENTIVE_MECHANISMS); print('baseline gate: ready' if not missing else 'baseline gate: missing ' + ','.join(missing)); raise SystemExit(1 if missing else 0)"
+```
+
+Oort 和 CAFE 还必须分别完成单元测试，验证其选择结果只包含在线客户端、不超过每轮容量，且其物理碳记录与本文方法使用同一计算和通信边界。支付字段对无支付基线统一记为零，`payment_applicable=0`用于区分“无支付”与“支付恰好为零”。CAFE的`cafe_effective_carbon_budget`记录未缩放物理碳预算，`cafe_effective_carbon_cost_budget`记录进入队列目标的缩放成本预算，二者不得混用。
 
 ### 7.2 核心数据集主实验
 
-以下命令产生 `2 datasets x 5 seeds x 8 mechanisms = 80` 个运行：
+通过第7.1节门禁后，以下命令产生 `2 datasets x 5 seeds x 6 methods = 60` 个运行，其中四个为外部基线，两个为本文方法：
 
 ```powershell
 python .\run_incentive_benchmark_suite.py `
     --datasets "emnist,cifar10" `
     --seeds "1234,2024,3407,45231,9876" `
-    --mechanisms "FedAvg-Random,FjORD,FedGreen,LowCarbon-First,DataValue-First,CarbonAware-Selection,Incentive-FedGreen,Fair-Incentive-FedGreen" `
+    --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Incentive-FedGreen,Fair-Incentive-FedGreen" `
     --n_rounds 100 `
     --n_learners 1 `
     --bz 64 `
@@ -221,6 +262,15 @@ python .\run_incentive_benchmark_suite.py `
     --fptas_epsilon 0.1 `
     --fptas_additive_tolerance 10 `
     --carbon_utility_scale 0.01 `
+    --oort_exploration_rate 0.2 `
+    --oort_system_penalty 2.0 `
+    --oort_preferred_duration -1 `
+    --oort_pacer_step 0.1 `
+    --oort_pacer_window 5 `
+    --oort_duration_ema 0.5 `
+    --cafe_utility_weight 1.0 `
+    --cafe_carbon_budget_ratio 0.7 `
+    --cafe_initial_queue 0.1 `
     --max_clients 200 `
     --results_root experiment_results `
     --experiment_name s2_main_core_v1 `
@@ -237,7 +287,7 @@ python .\run_incentive_benchmark_suite.py `
 
 ### 7.3 扩展数据集
 
-在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_v1`。扩展实验继续使用同一五个种子和八种机制，共 80 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
+在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_v1`。扩展实验继续使用同一五个种子、四个外部基线和两个本文方法，共 60 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
 
 ## 8. S3：客户端响应、支付与个体理性
 
@@ -666,18 +716,19 @@ python .\analyze_incentive_results.py `
 | P0 | 真实候选状态上的精确线性与精确非线性选择基准 | 不补齐则命题1只有理论和玩具单元测试支持 |
 | P0 | 长时域机制模拟器与严格可行域诊断 | 不补齐则命题2缺少直接经验一致性证据 |
 | P0 | 配对统计、置信区间与多重比较校正脚本 | 不补齐则五随机种子结果不足以形成规范统计报告 |
+| P0 | Oort 与 CAFE 适配实现的多轮烟雾测试、参数预注册与结果字段验收 | 未完成时不得启动已冻结的四外部基线主表 |
 | P1 | 可选择的只读 Dirichlet 数据版本和数据根目录参数 | 不补齐则无法执行论文计划中的数据异构灵敏度 |
-| P1 | FedProx 与 FedCS 的同口径动态碳核算实现 | 不补齐时应调整论文基线列表和比较范围 |
 | P1 | 候选级偏依赖与截断区间分析 | 不补齐时式（19）的端到端解释主要依赖结构测试 |
 | P2 | 有来源的真实时空碳强度轨迹 | 不补齐时只能声称模拟碳感知实验，不声称真实电网部署效果 |
 
-完成 P0 项目后再启动最终主表运行，可避免在关键实验基础设施变化后重复 160 次主实验。
+完成 P0 项目后再启动最终主表运行，可避免在关键实验基础设施变化后重复 120 次核心与扩展主实验。
 
 ## 18. 最终运行检查表
 
 - [ ] 论文公式、代码参数名和手册术语已经统一。
 - [ ] `beta < mu`，预算节奏 `b` 与硬预算设置一致。
 - [ ] 数据任务非空，数据指纹和划分版本已经冻结。
+- [ ] Oort 与 CAFE 已通过基线门禁、单元测试和六方法矩阵流程检查。
 - [ ] 独立因素场景与相关压力场景已经分开。
 - [ ] 预实验使用独立种子，正式结果使用五个预注册种子。
 - [ ] 主实验、消融、灵敏度和算法最优性实验分别建包。

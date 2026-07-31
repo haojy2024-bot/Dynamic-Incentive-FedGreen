@@ -12,6 +12,13 @@ from sklearn.metrics import pairwise_distances
 from sklearn.cluster import AgglomerativeClustering
 
 import Carbon
+from baseline_selection import (
+    oort_client_score,
+    oort_statistical_utility,
+    select_cafe_records,
+    select_oort_records,
+    update_cafe_carbon_queue,
+)
 from incentive import (
     adaptive_fptas_epsilon,
     cardinality_knapsack_fptas,
@@ -163,6 +170,58 @@ class Aggregator(ABC):
         self.round_participation_queues_before = dict(self.participation_queues)
         self.round_cumulative_contribution_before = 0.0
         self.round_cumulative_payment_before = 0.0
+        self.oort_preferred_duration = 1.0
+        self.oort_round_utilities = []
+        self.cafe_carbon_queue = 0.0
+        self.cafe_average_carbon_cost = 0.0
+        self.cafe_effective_carbon_budget = 0.0
+        self.cafe_effective_carbon_cost_budget = 0.0
+        self.cafe_cumulative_carbon_cost = 0.0
+        self.round_cafe_carbon_queue_before = 0.0
+        if self.incentive_config is not None:
+            config = self.incentive_config
+            durations = [
+                max(float(getattr(client, "oort_estimated_duration", 1.0)), 1e-12)
+                for client in self.clients
+            ]
+            if config.oort_preferred_duration > 0:
+                self.oort_preferred_duration = config.oort_preferred_duration
+            elif durations:
+                self.oort_preferred_duration = float(np.median(durations))
+            self.cafe_carbon_queue = config.cafe_initial_queue
+            reference_costs = []
+            for client in self.clients:
+                reference = Carbon.carbonEmissionRecords(
+                    config.model_size,
+                    getattr(client, "upload_rate", config.upload_rate),
+                    getattr(client, "download_rate", config.download_rate),
+                    config.router_energy,
+                    config.client_comm_energy,
+                    1,
+                    config.number_epochs,
+                    config.frequency,
+                    config.number_samples,
+                    config.workload,
+                    [1.0],
+                    [client.energyClient],
+                    [getattr(client, "base_carbon_intensity", client.carbonIntensity)],
+                )[0]
+                reference_costs.append(
+                    reference["total_carbon"] * config.carbon_utility_scale
+                )
+            mean_reference_cost = float(np.mean(reference_costs)) if reference_costs else 0.0
+            self.cafe_average_carbon_cost = (
+                config.cafe_carbon_budget_ratio
+                * mean_reference_cost
+                * self.n_clients_per_round
+            )
+            self.cafe_effective_carbon_cost_budget = (
+                self.cafe_average_carbon_cost * config.total_rounds
+            )
+            self.cafe_effective_carbon_budget = (
+                self.cafe_effective_carbon_cost_budget
+                / config.carbon_utility_scale
+            )
     @abstractmethod
     def mix(self):
         pass
@@ -474,7 +533,7 @@ class FjordAggregator(Aggregator):
                 participation_queue,
                 config.lyapunov_nu,
             )
-            candidate_records.append({
+            record = {
                 "client": client,
                 "client_id": client.clientID,
                 "p_i": p_i,
@@ -496,13 +555,45 @@ class FjordAggregator(Aggregator):
                 "drift_value": drift_value,
                 "drift_value_positive": max(drift_value, 0.0),
                 "green_score": drift_value if config.uses_fptas else 0.0,
-            })
+                "selection_policy": config.mechanism,
+                "selection_score": 0.0,
+                "payment_applicable": int(
+                    config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+                ),
+                "statistical_utility": None,
+                "estimated_duration": None,
+                "exploration_bonus": 0.0,
+                "oort_explored": False,
+                "data_signature": getattr(client, "data_signature", []),
+                "cafe_marginal_value": None,
+                "carbon_budget_feasible": 1,
+            }
+            if config.mechanism == "Oort":
+                score, uncertainty = oort_client_score(
+                    client.oort_statistical_utility,
+                    client.oort_estimated_duration,
+                    self.oort_preferred_duration,
+                    config.oort_system_penalty,
+                    self.c_round,
+                    client.oort_last_selected_round,
+                )
+                record.update({
+                    "green_score": score,
+                    "selection_score": score,
+                    "statistical_utility": client.oort_statistical_utility,
+                    "estimated_duration": client.oort_estimated_duration,
+                    "exploration_bonus": uncertainty,
+                    "oort_explored": client.oort_explored,
+                })
+            candidate_records.append(record)
 
         if not config.uses_fptas:
             fairness_enabled = config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness
-            scores = green_scores(candidate_records, config.epsilon, fairness_enabled=fairness_enabled)
-            for record, score in zip(candidate_records, scores):
-                record["green_score"] = score
+            if config.mechanism not in {"Oort", "CAFE"}:
+                scores = green_scores(candidate_records, config.epsilon, fairness_enabled=fairness_enabled)
+                for record, score in zip(candidate_records, scores):
+                    record["green_score"] = score
+                    record["selection_score"] = score
         return candidate_records
 
     def _select_candidate_records(self, candidate_records):
@@ -539,6 +630,40 @@ class FjordAggregator(Aggregator):
         }
         if not candidate_records:
             return []
+
+        if config.mechanism == "Oort":
+            selected = select_oort_records(
+                candidate_records,
+                self.n_clients_per_round,
+                config.oort_exploration_rate,
+            )
+            self.round_selection_diagnostics["objective"] = sum(
+                record.get("selection_score", 0.0) for record in selected
+            )
+            self.round_selection_diagnostics["payment"] = 0.0
+            return selected
+
+        if config.mechanism == "CAFE":
+            selected, diagnostics = select_cafe_records(
+                candidate_records,
+                self.n_clients_per_round,
+                config.cafe_utility_weight,
+                self.cafe_carbon_queue,
+            )
+            for record in candidate_records:
+                record["selection_score"] = record.get("cafe_marginal_value", 0.0)
+                record["green_score"] = record["selection_score"]
+                record["carbon_budget_feasible"] = int(
+                    self.cafe_cumulative_carbon_cost + record["carbon_cost"]
+                    <= self.cafe_effective_carbon_cost_budget + config.epsilon
+                )
+            self.round_selection_diagnostics.update({
+                "objective": diagnostics["objective"],
+                "payment": 0.0,
+                "cafe_facility_utility": diagnostics["facility_utility"],
+                "cafe_carbon_cost": diagnostics["carbon_cost"],
+            })
+            return selected
 
         if config.uses_fptas:
             feasible_records = [
@@ -680,6 +805,15 @@ class FjordAggregator(Aggregator):
                 "budget_feasible": record.get("budget_feasible"),
                 "positive_objective": record.get("positive_objective"),
                 "solver_feasible": record.get("solver_feasible"),
+                "selection_policy": record.get("selection_policy"),
+                "selection_score": record.get("selection_score"),
+                "payment_applicable": record.get("payment_applicable", 0),
+                "statistical_utility": record.get("statistical_utility"),
+                "estimated_duration": record.get("estimated_duration"),
+                "exploration_bonus": record.get("exploration_bonus"),
+                "oort_explored": record.get("oort_explored"),
+                "cafe_marginal_value": record.get("cafe_marginal_value"),
+                "carbon_budget_feasible": record.get("carbon_budget_feasible"),
                 "participation_queue_before": queue_before,
                 "participation_queue_after": queue_after,
                 "participation_queue": queue_after,
@@ -693,6 +827,26 @@ class FjordAggregator(Aggregator):
             })
         return rows
 
+    def _aggregate_selected_records(self, selected_records):
+        if not selected_records:
+            return
+        selected_clients = [record["client"] for record in selected_records]
+        selected_weights = torch.tensor(
+            [client.n_train_samples for client in selected_clients],
+            dtype=torch.float32,
+        )
+        selected_weights = selected_weights / selected_weights.sum()
+        for learner_id, learner in enumerate(self.global_learners_ensemble):
+            learners = [
+                client.learners_ensemble[learner_id]
+                for client in selected_clients
+            ]
+            fjord_average_learners(
+                learners,
+                learner,
+                weights=selected_weights,
+            )
+
     # for each round apply this
     def mix(self):
         tr_acc, tr_round, test_acc, test_round = [], [], [], []
@@ -701,6 +855,14 @@ class FjordAggregator(Aggregator):
         self.round_participation_queues_before = dict(self.participation_queues)
         self.round_cumulative_contribution_before = self.cumulative_contribution
         self.round_cumulative_payment_before = self.total_payment
+        self.round_cafe_carbon_queue_before = self.cafe_carbon_queue
+        if config is not None and config.mechanism == "Oort":
+            window = config.oort_pacer_window
+            if self.c_round > 0 and self.c_round % window == 0 and len(self.oort_round_utilities) >= 2 * window:
+                previous = sum(self.oort_round_utilities[-2 * window:-window])
+                recent = sum(self.oort_round_utilities[-window:])
+                if previous > recent:
+                    self.oort_preferred_duration += config.oort_pacer_step
         if config is None:
             self.sample_clients()
             candidate_records = []
@@ -743,7 +905,26 @@ class FjordAggregator(Aggregator):
             start = time.time()
             client.step()
             end = time.time()
-            timeArr.append(end - start)
+            observed_duration = end - start
+            timeArr.append(observed_duration)
+            if config is not None and config.mechanism == "Oort":
+                losses = [
+                    float(getattr(client.learners_ensemble[index], "last_training_loss", 0.0))
+                    for index in range(len(client.learners_ensemble))
+                ]
+                mean_loss = float(np.mean(losses)) if losses else 0.0
+                client.oort_last_training_loss = mean_loss
+                client.oort_statistical_utility = oort_statistical_utility(
+                    client.n_train_samples,
+                    mean_loss,
+                )
+                ema = config.oort_duration_ema
+                client.oort_estimated_duration = (
+                    ema * observed_duration
+                    + (1.0 - ema) * client.oort_estimated_duration
+                )
+                client.oort_last_selected_round = self.c_round + 1
+                client.oort_explored = True
             client.selected_count += 1
             client.total_payment += record["payment"]
             client.total_utility += record["utility"]
@@ -785,9 +966,20 @@ class FjordAggregator(Aggregator):
                         selected,
                     )
 
-        for learner_id, learner in enumerate(self.global_learners_ensemble):
-            learners = [client.learners_ensemble[learner_id] for client in self.clients]
-            fjord_average_learners(learners, learner, weights=self.clients_weights)
+            if config.mechanism == "CAFE":
+                self.cafe_cumulative_carbon_cost += round_carbon_cost
+                self.cafe_carbon_queue = update_cafe_carbon_queue(
+                    self.cafe_carbon_queue,
+                    round_carbon_cost,
+                    self.cafe_average_carbon_cost,
+                )
+            if config.mechanism == "Oort":
+                self.oort_round_utilities.append(sum(
+                    record.get("statistical_utility", 0.0) or 0.0
+                    for record in selected_records
+                ))
+
+        self._aggregate_selected_records(selected_records)
         self.update_clients()
 
         self.c_round += 1
@@ -841,6 +1033,13 @@ class FjordAggregator(Aggregator):
             "effective_round_budget": self.round_selection_diagnostics.get("effective_budget", 0.0),
             "solver_payment": self.round_selection_diagnostics.get("payment", 0.0),
             "selected_clients": len(selected_records),
+            "cafe_carbon_queue_before": self.round_cafe_carbon_queue_before,
+            "cafe_carbon_queue_after": self.cafe_carbon_queue,
+            "cafe_carbon_queue": self.cafe_carbon_queue,
+            "cafe_average_carbon_cost": self.cafe_average_carbon_cost,
+            "cafe_effective_carbon_budget": self.cafe_effective_carbon_budget,
+            "cafe_effective_carbon_cost_budget": self.cafe_effective_carbon_cost_budget,
+            "oort_preferred_duration_current": self.oort_preferred_duration,
         }
 
         return tr_acc, tr_round ,test_acc, test_round, timeArr , pArr , energyC , carbonIntensity , []

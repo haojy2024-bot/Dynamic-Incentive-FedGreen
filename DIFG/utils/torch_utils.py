@@ -57,14 +57,17 @@ def fjord_average_learners(learners,
 
             for learner_id, learner in enumerate(learners):
                 state_dict = learner.model.state_dict(keep_vars=True)
+                learner_weight = weights[learner_id]
 
                 if average_params:
                     mask = mask_layer_cnn(state_dict[key].data, key, learner.model.p)
                     if key in masks:
-                        masks[key] += mask
+                        masks[key] += learner_weight * mask
                     else:
-                        masks[key] = mask
-                    target_state_dict[key].data += state_dict[key].data.clone() * mask
+                        masks[key] = learner_weight * mask
+                    target_state_dict[key].data += (
+                        learner_weight * state_dict[key].data.clone() * mask
+                    )
 
                 if average_gradients:
                     if state_dict[key].grad is not None:
@@ -74,7 +77,7 @@ def fjord_average_learners(learners,
                             "trying to average_gradients before back propagation,"
                             " you should set `average_gradients=False`."
                         )
-            target_state_dict[key].data /= masks[key]
+            target_state_dict[key].data /= masks[key].clamp_min(torch.finfo(torch.float32).eps)
 
 
         else:
@@ -211,7 +214,7 @@ def copy_model(target, source):
 
 
 def simplex_projection(v, s=1):
-    """
+    r"""
     Compute the Euclidean projection on a positive simplex
     Solves the optimisation problem (using the algorithm from [1]):
 

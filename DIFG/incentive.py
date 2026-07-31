@@ -13,8 +13,10 @@ import numpy as np
 
 INCENTIVE_MECHANISMS = {
     "FedAvg-Random",
+    "Oort",
     "FjORD",
     "FedGreen",
+    "CAFE",
     "LowCarbon-First",
     "DataValue-First",
     "CarbonAware-Selection",
@@ -60,8 +62,19 @@ class IncentiveConfig:
     fptas_additive_tolerance: float = 10.0
     adaptive_fptas: bool = True
     carbon_utility_scale: float = 0.01
+    oort_exploration_rate: float = 0.2
+    oort_system_penalty: float = 2.0
+    oort_preferred_duration: float = -1.0
+    oort_pacer_step: float = 0.1
+    oort_pacer_window: int = 5
+    oort_duration_ema: float = 0.5
+    cafe_utility_weight: float = 1.0
+    cafe_carbon_budget_ratio: float = 0.7
+    cafe_initial_queue: float = 0.1
 
     def __post_init__(self):
+        if self.mechanism not in INCENTIVE_MECHANISMS:
+            raise ValueError(f"unsupported dynamic mechanism: {self.mechanism}")
         if self.total_rounds < 1:
             raise ValueError("total_rounds must be at least 1")
         if self.saturation_xi <= 0 or self.platform_value_max <= 0:
@@ -76,6 +89,18 @@ class IncentiveConfig:
             raise ValueError("min_participation_rate must lie in [0, 1]")
         if self.carbon_utility_scale <= 0:
             raise ValueError("carbon_utility_scale must be positive")
+        if not 0 <= self.oort_exploration_rate <= 1:
+            raise ValueError("oort_exploration_rate must lie in [0, 1]")
+        if self.oort_system_penalty < 0 or self.oort_pacer_step <= 0:
+            raise ValueError("Oort system parameters must be non-negative")
+        if self.oort_pacer_window < 1 or not 0 < self.oort_duration_ema <= 1:
+            raise ValueError("Oort pacer window and duration EMA are invalid")
+        if self.cafe_utility_weight <= 0:
+            raise ValueError("cafe_utility_weight must be positive")
+        if not 0 < self.cafe_carbon_budget_ratio <= 1:
+            raise ValueError("cafe_carbon_budget_ratio must lie in (0, 1]")
+        if self.cafe_initial_queue < 0:
+            raise ValueError("cafe_initial_queue must be non-negative")
         if (
                 self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
                 and not self.no_carbon_penalty
@@ -122,7 +147,18 @@ class IncentiveConfig:
 
     @property
     def fixed_model_size(self):
-        return self.ablation == "fixed_model_size" or self.mechanism == "FedAvg-Random"
+        return (
+            self.ablation == "fixed_model_size"
+            or self.mechanism in {"FedAvg-Random", "Oort", "CAFE"}
+        )
+
+    @property
+    def baseline_variant(self):
+        if self.mechanism == "Oort":
+            return "oort_adapted_common_client_environment"
+        if self.mechanism == "CAFE":
+            return "cafe_adapted_cardinality_greedy"
+        return "native"
 
     @property
     def fixed_carbon(self):

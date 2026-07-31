@@ -324,6 +324,60 @@ def parse_args(args_list=None):
         default=0.01
     )
     parser.add_argument(
+        "--oort_exploration_rate",
+        help="fraction of Oort selections reserved for unexplored clients",
+        type=float,
+        default=0.2
+    )
+    parser.add_argument(
+        "--oort_system_penalty",
+        help="Oort penalty exponent for clients exceeding preferred duration",
+        type=float,
+        default=2.0
+    )
+    parser.add_argument(
+        "--oort_preferred_duration",
+        help="initial Oort preferred duration; non-positive uses the client median",
+        type=float,
+        default=-1.0
+    )
+    parser.add_argument(
+        "--oort_pacer_step",
+        help="Oort preferred-duration increment when recent utility declines",
+        type=float,
+        default=0.1
+    )
+    parser.add_argument(
+        "--oort_pacer_window",
+        help="number of rounds in each Oort pacer comparison window",
+        type=int,
+        default=5
+    )
+    parser.add_argument(
+        "--oort_duration_ema",
+        help="EMA weight for the latest observed Oort client duration",
+        type=float,
+        default=0.5
+    )
+    parser.add_argument(
+        "--cafe_utility_weight",
+        help="CAFE adapted per-slot coreset utility weight",
+        type=float,
+        default=1.0
+    )
+    parser.add_argument(
+        "--cafe_carbon_budget_ratio",
+        help="CAFE total carbon budget as a ratio of ex-ante full-model reference carbon",
+        type=float,
+        default=0.7
+    )
+    parser.add_argument(
+        "--cafe_initial_queue",
+        help="initial CAFE carbon deficit queue in scaled carbon-cost units",
+        type=float,
+        default=0.1
+    )
+    parser.add_argument(
         "--ablation",
         help="ablation: none, no_carbon_penalty, no_data_reward, no_individual_rationality, no_fairness, fixed_model_size, fixed_carbon",
         type=str,

@@ -64,6 +64,7 @@ class Learner:
         self.optimizer = optimizer
         self.lr_scheduler = lr_scheduler
         self.is_binary_classification = is_binary_classification
+        self.last_training_loss = 0.0
 
         self.model_dim = int(self.get_param_tensor().shape[0])
 
@@ -102,7 +103,9 @@ class Learner:
 
         if weights is not None:
             weights = weights.to(self.device)
-            loss = (loss_vec.T @ weights[indices]) / loss_vec.size(0)
+            loss = (
+                loss_vec.reshape(-1) @ weights[indices].reshape(-1)
+            ) / loss_vec.size(0)
         else:
             loss = loss_vec.mean()
 
@@ -139,7 +142,9 @@ class Learner:
 
         if weights is not None:
             weights = weights.to(self.device)
-            loss = (loss_vec.T @ weights[indices]) / loss_vec.size(0)
+            loss = (
+                loss_vec.reshape(-1) @ weights[indices].reshape(-1)
+            ) / loss_vec.size(0)
         else:
             loss = loss_vec.mean()
 
@@ -148,6 +153,8 @@ class Learner:
         self.optimizer.step()
         if self.lr_scheduler:
             self.lr_scheduler.step()
+
+        self.last_training_loss = float(loss.detach().cpu())
 
         return loss.detach(), metric.detach()
 
@@ -187,7 +194,9 @@ class Learner:
             loss_vec = self.criterion(y_pred, y)
             if weights is not None:
                 weights = weights.to(self.device)
-                loss = (loss_vec.T @ weights[indices]) / loss_vec.size(0)
+                loss = (
+                    loss_vec.reshape(-1) @ weights[indices].reshape(-1)
+                ) / loss_vec.size(0)
             else:
                 loss = loss_vec.mean()
             loss.backward()
@@ -197,7 +206,9 @@ class Learner:
             global_loss += loss.detach() * loss_vec.size(0)
             global_metric += self.metric(y_pred, y).detach()
 
-        return global_loss / n_samples, global_metric / n_samples
+        epoch_loss = global_loss / n_samples
+        self.last_training_loss = float(epoch_loss.detach().cpu())
+        return epoch_loss, global_metric / n_samples
 
     def gather_losses(self, iterator):
         """
@@ -355,7 +366,9 @@ class LanguageModelingLearner(Learner):
 
             if weights is not None:
                 weights = weights.to(self.device)
-                loss = (loss_vec.T @ weights[indices]).mean() / loss_vec.size(0)
+                loss = (
+                    loss_vec.reshape(-1) @ weights[indices].reshape(-1)
+                ) / loss_vec.size(0)
             else:
                 loss = loss_vec.mean()
 
@@ -386,7 +399,9 @@ class LanguageModelingLearner(Learner):
 
         if weights is not None:
             weights = weights.to(self.device)
-            loss = (loss_vec.T @ weights[indices]).mean() / loss_vec.size(0)
+            loss = (
+                loss_vec.reshape(-1) @ weights[indices].reshape(-1)
+            ) / loss_vec.size(0)
         else:
             loss = loss_vec.mean()
 

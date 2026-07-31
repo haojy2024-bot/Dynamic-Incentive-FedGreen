@@ -13,15 +13,14 @@ import subprocess
 import sys
 
 from experiment_artifacts import SCHEMA_VERSION, utc_now_iso, write_json
+from incentive import INCENTIVE_MECHANISMS
 
 
 DEFAULT_MECHANISMS = [
     "FedAvg-Random",
-    "FjORD",
+    "Oort",
     "FedGreen",
-    "LowCarbon-First",
-    "DataValue-First",
-    "CarbonAware-Selection",
+    "CAFE",
     "Incentive-FedGreen",
     "Fair-Incentive-FedGreen",
 ]
@@ -127,6 +126,24 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
         str(args.fptas_additive_tolerance),
         "--carbon_utility_scale",
         str(args.carbon_utility_scale),
+        "--oort_exploration_rate",
+        str(args.oort_exploration_rate),
+        "--oort_system_penalty",
+        str(args.oort_system_penalty),
+        "--oort_preferred_duration",
+        str(args.oort_preferred_duration),
+        "--oort_pacer_step",
+        str(args.oort_pacer_step),
+        "--oort_pacer_window",
+        str(args.oort_pacer_window),
+        "--oort_duration_ema",
+        str(args.oort_duration_ema),
+        "--cafe_utility_weight",
+        str(args.cafe_utility_weight),
+        "--cafe_carbon_budget_ratio",
+        str(args.cafe_carbon_budget_ratio),
+        "--cafe_initial_queue",
+        str(args.cafe_initial_queue),
         "--max_clients",
         str(args.max_clients),
         "--results_root",
@@ -147,6 +164,9 @@ def run_suite(args, extra_args):
     datasets = _csv_values(args.datasets)
     seeds = _csv_values(args.seeds, int)
     mechanisms = _csv_values(args.mechanisms)
+    unsupported = sorted(set(mechanisms) - INCENTIVE_MECHANISMS)
+    if unsupported:
+        raise ValueError(f"Unsupported mechanisms: {', '.join(unsupported)}")
     experiment_group, experiment_group_dir = _make_group(args, dry_run=args.dry_run)
     analysis_output_dir = os.path.join(experiment_group_dir, "_analysis")
 
@@ -295,6 +315,15 @@ def parse_args():
     parser.add_argument("--fptas_epsilon", type=float, default=0.1)
     parser.add_argument("--fptas_additive_tolerance", type=float, default=10.0)
     parser.add_argument("--carbon_utility_scale", type=float, default=0.01)
+    parser.add_argument("--oort_exploration_rate", type=float, default=0.2)
+    parser.add_argument("--oort_system_penalty", type=float, default=2.0)
+    parser.add_argument("--oort_preferred_duration", type=float, default=-1.0)
+    parser.add_argument("--oort_pacer_step", type=float, default=0.1)
+    parser.add_argument("--oort_pacer_window", type=int, default=5)
+    parser.add_argument("--oort_duration_ema", type=float, default=0.5)
+    parser.add_argument("--cafe_utility_weight", type=float, default=1.0)
+    parser.add_argument("--cafe_carbon_budget_ratio", type=float, default=0.7)
+    parser.add_argument("--cafe_initial_queue", type=float, default=0.1)
     parser.add_argument("--max_clients", type=int, default=200)
     parser.add_argument("--target_accuracy", type=float, default=0.0)
     parser.add_argument("--results_root", default="experiment_results")

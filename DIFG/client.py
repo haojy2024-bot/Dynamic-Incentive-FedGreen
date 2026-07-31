@@ -96,6 +96,12 @@ class Client(object):
         self.current_carbon_coefficient = carbonIntensity
         self.total_payment = 0.0
         self.total_utility = 0.0
+        self.data_signature = []
+        self.oort_statistical_utility = 0.0
+        self.oort_estimated_duration = 1.0
+        self.oort_last_selected_round = 0
+        self.oort_explored = False
+        self.oort_last_training_loss = 0.0
         if self.tune_locally:
             self.tuned_learners_ensemble = deepcopy(self.learners_ensemble)
         else:
@@ -173,14 +179,18 @@ class Client(object):
     def selectgreen_p(self):
         if self.mechanism in {
             "FedAvg-Random",
+            "Oort",
             "FjORD",
             "FedGreen",
+            "CAFE",
             "LowCarbon-First",
             "DataValue-First",
             "CarbonAware-Selection",
             "Incentive-FedGreen",
             "Fair-Incentive-FedGreen",
         }:
+            if self.mechanism in {"FedAvg-Random", "Oort", "CAFE"}:
+                return self.p_max
             if self.mechanism == "FjORD":
                 return self.max_cap
             if self.mechanism == "FedGreen":

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "2.1"
 _VOLATILE_ARGUMENTS = {
     "experiment_group",
     "experiment_name",
