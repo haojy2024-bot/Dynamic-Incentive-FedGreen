@@ -7,6 +7,10 @@ payment, individual rationality filtering, hard budget feasibility, a
 cardinality-constrained knapsack FPTAS, and availability-aware participation
 queues.
 
+The paper-aligned formal experiment protocol, acceptance rules, ablations,
+sensitivity studies, and theory-to-evidence matrix are documented in
+[EXPERIMENTS.md](EXPERIMENTS.md).
+
 ## Example Runs
 
 Run all paper baselines with matched dataset, split, seed, rounds, and shared
