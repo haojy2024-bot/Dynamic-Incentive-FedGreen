@@ -7,11 +7,12 @@ Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
 """
 import argparse
 from datetime import datetime
-import json
 import os
 import shlex
 import subprocess
 import sys
+
+from experiment_artifacts import SCHEMA_VERSION, utc_now_iso, write_json
 
 
 DEFAULT_MECHANISMS = [
@@ -66,7 +67,7 @@ def _make_group(args, dry_run=False):
     return _reserve_group_dir(args.results_root, base_group_name)
 
 
-def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args):
+def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, extra_args):
     command = [
         sys.executable,
         "run_experiment.py",
@@ -132,6 +133,8 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args)
         experiment_group,
         "--experiment_group",
         ".",
+        "--suite_task_id",
+        task_id,
     ]
     if args.target_accuracy > 0:
         command.extend(["--target_accuracy", str(args.target_accuracy)])
@@ -151,11 +154,17 @@ def run_suite(args, extra_args):
     print(f"Analysis output: {analysis_output_dir}", flush=True)
 
     commands = []
+    tasks = []
+    task_commands = []
     manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "package_type": "benchmark_suite",
         "experiment_group": experiment_group,
         "experiment_group_dir": experiment_group_dir,
         "analysis_output_dir": analysis_output_dir,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "created_at_utc": utc_now_iso(),
+        "status": "planned" if args.dry_run else "running",
+        "analysis_status": "not_started",
         "datasets": datasets,
         "seeds": seeds,
         "mechanisms": mechanisms,
@@ -164,26 +173,72 @@ def run_suite(args, extra_args):
         "args": vars(args),
         "extra_args": extra_args,
         "commands": commands,
+        "runs": tasks,
     }
 
+    task_number = 0
     for dataset in datasets:
         for seed in seeds:
             for mechanism in mechanisms:
-                command = _build_command(args, dataset, mechanism, seed, experiment_group_dir, extra_args)
+                task_number += 1
+                task_id = _safe_path_token(
+                    f"task{task_number:04d}_{dataset}_seed{seed}_{mechanism}"
+                )
+                command = _build_command(
+                    args,
+                    dataset,
+                    mechanism,
+                    seed,
+                    experiment_group_dir,
+                    task_id,
+                    extra_args,
+                )
                 command_text = " ".join(shlex.quote(part) for part in command)
                 commands.append(command_text)
+                task_commands.append(command)
+                tasks.append({
+                    "task_id": task_id,
+                    "dataset": dataset,
+                    "seed": seed,
+                    "mechanism": mechanism,
+                    "command": command_text,
+                    "status": "pending",
+                })
                 print(command_text, flush=True)
-                if not args.dry_run:
-                    subprocess.check_call(command, cwd=script_dir)
 
     if not args.dry_run:
         with open(os.path.join(experiment_group_dir, "commands.txt"), "w", encoding="utf-8") as command_file:
             command_file.write("\n".join(commands))
             command_file.write("\n")
-        with open(os.path.join(experiment_group_dir, "manifest.json"), "w", encoding="utf-8") as manifest_file:
-            json.dump(manifest, manifest_file, indent=2, sort_keys=True)
+        manifest_path = os.path.join(experiment_group_dir, "manifest.json")
+        write_json(manifest_path, manifest)
+
+        for task, command in zip(tasks, task_commands):
+            task["status"] = "running"
+            task["started_at_utc"] = utc_now_iso()
+            write_json(manifest_path, manifest)
+            try:
+                subprocess.check_call(command, cwd=script_dir)
+            except subprocess.CalledProcessError as error:
+                task["status"] = "failed"
+                task["finished_at_utc"] = utc_now_iso()
+                task["return_code"] = error.returncode
+                manifest["status"] = "failed"
+                write_json(manifest_path, manifest)
+                raise
+            task["status"] = "completed"
+            task["finished_at_utc"] = utc_now_iso()
+            task["return_code"] = 0
+            write_json(manifest_path, manifest)
+
+        manifest["status"] = "completed"
+        manifest["finished_at_utc"] = utc_now_iso()
+        write_json(manifest_path, manifest)
 
     if args.skip_analysis:
+        if not args.dry_run:
+            manifest["analysis_status"] = "skipped"
+            write_json(os.path.join(experiment_group_dir, "manifest.json"), manifest)
         return
 
     analysis_command = [
@@ -193,10 +248,20 @@ def run_suite(args, extra_args):
         experiment_group_dir,
         "--output_dir",
         analysis_output_dir,
+        "--require_complete",
     ]
     print(" ".join(shlex.quote(part) for part in analysis_command), flush=True)
     if not args.dry_run:
-        subprocess.check_call(analysis_command, cwd=script_dir)
+        manifest["analysis_status"] = "running"
+        write_json(os.path.join(experiment_group_dir, "manifest.json"), manifest)
+        try:
+            subprocess.check_call(analysis_command, cwd=script_dir)
+        except subprocess.CalledProcessError:
+            manifest["analysis_status"] = "failed"
+            write_json(os.path.join(experiment_group_dir, "manifest.json"), manifest)
+            raise
+        manifest["analysis_status"] = "completed"
+        write_json(os.path.join(experiment_group_dir, "manifest.json"), manifest)
 
 
 def parse_args():

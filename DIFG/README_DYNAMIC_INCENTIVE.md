@@ -168,14 +168,22 @@ experiment_results/
     emnist/
       seed1234/
         Incentive-FedGreen/
-          metrics.csv
-          global_rounds.csv
-          client_rounds.csv
-          summary.csv
-          config.json
-          metrics.json
-          tensorboard/
+          run_20260731T120000000000Z_a1b2c3d4e5f6/
+            run_config.json
+            run_command.txt
+            environment.json
+            run_status.json
+            data_artifacts/
+              dataset_manifest.json
+              client_partition_manifest.csv
+            global_rounds.csv
+            client_rounds.csv
+            summary.csv
+            metrics.json
+            artifact_manifest.csv
+            tensorboard/
     _analysis/
+      completeness_report.csv
       summary_all_runs.csv
       global_rounds_all_runs.csv
       client_rounds_all_runs.csv
@@ -185,24 +193,33 @@ experiment_results/
 ```
 
 Use `--experiment_name seed1234_4datasets` to make the package folder easy to
-identify. Single-run artifacts are grouped by `dataset/seed/mechanism`. If the
-same run is repeated inside the same package, a `_repeatNNN_YYYYMMDD-HHMMSS`
-suffix is appended and older data is preserved.
+identify. Single-run artifacts are grouped by `dataset/seed/mechanism/run_id`.
+The run ID contains a UTC launch timestamp and a scientific-configuration hash,
+so repeated runs remain unique while equivalent configurations remain identifiable.
+Older data is never overwritten.
 
-- `manifest.json`: batch-level datasets, mechanisms, seeds, arguments, and output paths.
+- `manifest.json`: the expected batch matrix and the live status of every task.
 - `commands.txt`: exact `run_experiment.py` commands launched by the suite.
-- `index.csv`: one row per completed run with paths to its artifacts.
-- `metrics.csv` / `global_rounds.csv`: round-level accuracy, physical carbon,
+- `index.csv`: one row per completed run with a unique run ID and canonical artifact paths.
+- `run_config.json`, `run_command.txt`, and `environment.json`: arguments, source
+  revision, exact command, dependency versions, CUDA state, and device information.
+- `run_status.json`: `running`, `completed`, or `failed` lifecycle state and the
+  last durably saved round.
+- `data_artifacts/`: client partition summaries, label fingerprints, dynamic-profile
+  seeds, and a package-level partition fingerprint.
+- `global_rounds.csv`: the canonical round-level table containing accuracy, physical carbon,
   carbon cost, exact marginal model benefit, payment, platform utility, FPTAS
-  objective, and virtual queues.
+  objective, solver diagnostics, cumulative state, and virtual queues before and
+  after each update.
 - `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`,
-  `c_i`, `p_i`, payment, utility, physical carbon, linearized value, drift
-  value, participation queue, and availability-conditioned selection rate.
+  `c_i`, `p_i`, candidate and realized payment/utility/carbon, feasibility flags,
+  rejection reason, linearized value, drift value, queue states, and
+  availability-conditioned selection rate.
 - `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment,
   welfare, participation Gini, minimum availability-conditioned selection rate,
   and final queue states.
-- `config.json`: arguments and incentive configuration for the run.
-- `metrics.json`: APDP-style reproducible data package for the run.
+- `metrics.json`: a lightweight compatibility index pointing to the canonical CSV files.
+- `artifact_manifest.csv`: artifact roles, byte sizes, and SHA-256 integrity hashes.
 - `tensorboard/`: TensorBoard event logs for that run.
 
 Analyze all runs and generate property-validation figures:
@@ -210,10 +227,13 @@ Analyze all runs and generate property-validation figures:
 ```bash
 python analyze_incentive_results.py \
     --results_root experiment_results/20260610-153012_full_4datasets \
-    --output_dir experiment_results/20260610-153012_full_4datasets/_analysis
+    --output_dir experiment_results/20260610-153012_full_4datasets/_analysis \
+    --require_complete
 ```
 
-Repeated analysis runs preserve older outputs under
+Formal batch analysis reads only runs declared by `manifest.json` and `index.csv`.
+With `--require_complete`, missing, failed, duplicated, or schema-incompatible runs
+stop analysis after a `completeness_report.csv` is written. Repeated analysis runs preserve older outputs under
 `_analysis/repeatNNN_YYYYMMDD-HHMMSS/`.
 
 The analysis script produces Spearman correlations for the 4.6 properties and

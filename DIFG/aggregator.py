@@ -159,6 +159,10 @@ class Aggregator(ABC):
         self.availability_counts = {client.clientID: 0 for client in self.clients}
         self.round_selection_diagnostics = {}
         self.round_omega = 0.0
+        self.round_budget_queue_before = 0.0
+        self.round_participation_queues_before = dict(self.participation_queues)
+        self.round_cumulative_contribution_before = 0.0
+        self.round_cumulative_payment_before = 0.0
     @abstractmethod
     def mix(self):
         pass
@@ -505,24 +509,42 @@ class FjordAggregator(Aggregator):
         config = self.incentive_config
         remaining_total_budget = max(0.0, config.total_budget - self.total_payment)
         round_budget = min(config.round_budget, remaining_total_budget)
+        requires_ir = (
+            config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+            and not config.no_individual_rationality
+        )
+        requires_budget = config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+        for record in candidate_records:
+            record["ir_feasible"] = int(not requires_ir or record["utility"] >= 0)
+            record["budget_feasible"] = int(
+                not requires_budget or 0.0 <= record["payment"] <= round_budget
+            )
+            record["positive_objective"] = int(record.get("drift_value_positive", 0.0) > 0.0)
+            record["solver_feasible"] = int(
+                record["ir_feasible"]
+                and record["budget_feasible"]
+                and (record["positive_objective"] or not config.uses_fptas)
+            )
         self.round_selection_diagnostics = {
             "candidate_count": len(candidate_records),
+            "available_count": len(candidate_records),
+            "feasible_count": sum(record["solver_feasible"] for record in candidate_records),
+            "max_items": self.n_clients_per_round,
             "effective_budget": round_budget,
             "epsilon": 0.0,
             "kappa": 0.0,
             "objective": 0.0,
+            "scaled_objective": 0,
+            "payment": 0.0,
         }
         if not candidate_records:
             return []
 
         if config.uses_fptas:
-            feasible_records = []
-            for record in candidate_records:
-                if not config.no_individual_rationality and record["utility"] < 0:
-                    continue
-                if record["payment"] < 0 or record["payment"] > round_budget:
-                    continue
-                feasible_records.append(record)
+            feasible_records = [
+                record for record in candidate_records
+                if record["ir_feasible"] and record["budget_feasible"]
+            ]
 
             max_value = max(
                 [record["drift_value_positive"] for record in feasible_records] or [0.0]
@@ -543,7 +565,10 @@ class FjordAggregator(Aggregator):
             )
             diagnostics["effective_budget"] = round_budget
             diagnostics["available_count"] = len(candidate_records)
-            diagnostics["feasible_count"] = len(feasible_records)
+            diagnostics["feasible_count"] = sum(
+                record["solver_feasible"] for record in candidate_records
+            )
+            diagnostics["max_items"] = self.n_clients_per_round
             self.round_selection_diagnostics = diagnostics
             return selected
 
@@ -593,10 +618,89 @@ class FjordAggregator(Aggregator):
         self.round_selection_diagnostics["payment"] = budget_used
         return selected
 
+    def _selection_outcome(self, record, selected):
+        if selected:
+            return "selected"
+        if not record:
+            return "unavailable"
+        if not record.get("ir_feasible", 1):
+            return "individual_rationality"
+        if not record.get("budget_feasible", 1):
+            return "individual_budget"
+        if (
+            self.incentive_config is not None
+            and self.incentive_config.uses_fptas
+            and not record.get("positive_objective", 0)
+        ):
+            return "non_positive_objective"
+        return "not_selected_by_rule"
+
+    def _build_round_client_records(self, candidate_records, selected_records):
+        record_by_id = {record["client"].clientID: record for record in candidate_records}
+        selected_ids = {record["client"].clientID for record in selected_records}
+        rows = []
+        for client in self.clients:
+            record = record_by_id.get(client.clientID, {})
+            selected = int(client.clientID in selected_ids)
+            queue_before = self.round_participation_queues_before.get(client.clientID, 0.0)
+            queue_after = self.participation_queues.get(client.clientID, queue_before)
+            selected_count_after = client.selected_count
+            rows.append({
+                "round": self.c_round,
+                "client_id": client.clientID,
+                "selected": selected,
+                "available": int(client.current_available),
+                "selection_outcome": self._selection_outcome(record, bool(selected)),
+                "group": client.carbon_group,
+                "d_i": client.data_value,
+                "g_i": client.carbonIntensity,
+                "c_i": client.private_cost,
+                "p_i": record.get("p_i"),
+                "candidate_payment": record.get("payment"),
+                "candidate_utility": record.get("utility"),
+                "candidate_contribution": record.get("contribution"),
+                "candidate_carbon": record.get("carbon"),
+                "candidate_communication_carbon": record.get("communication_carbon"),
+                "candidate_computation_carbon": record.get("computation_carbon"),
+                "candidate_carbon_cost": record.get("carbon_cost"),
+                "candidate_private_cost": record.get("private_cost_term"),
+                "payment": record.get("payment", 0.0) if selected else 0.0,
+                "utility": record.get("utility", 0.0) if selected else 0.0,
+                "carbon": record.get("carbon", 0.0) if selected else 0.0,
+                "communication_carbon": record.get("communication_carbon", 0.0) if selected else 0.0,
+                "computation_carbon": record.get("computation_carbon", 0.0) if selected else 0.0,
+                "carbon_cost": record.get("carbon_cost", 0.0) if selected else 0.0,
+                "green_score": record.get("green_score"),
+                "fairness_bonus": record.get("fairness_bonus"),
+                "marginal_weight": record.get("marginal_weight"),
+                "linearized_value": record.get("linearized_value"),
+                "drift_value": record.get("drift_value"),
+                "drift_value_positive": record.get("drift_value_positive"),
+                "ir_feasible": record.get("ir_feasible"),
+                "budget_feasible": record.get("budget_feasible"),
+                "positive_objective": record.get("positive_objective"),
+                "solver_feasible": record.get("solver_feasible"),
+                "participation_queue_before": queue_before,
+                "participation_queue_after": queue_after,
+                "participation_queue": queue_after,
+                "availability_count": self.availability_counts.get(client.clientID, 0),
+                "availability_conditioned_rate": (
+                    selected_count_after / max(self.availability_counts.get(client.clientID, 0), 1)
+                ),
+                "selected_count_before": selected_count_after - selected,
+                "selected_count_after": selected_count_after,
+                "selected_count": selected_count_after,
+            })
+        return rows
+
     # for each round apply this
     def mix(self):
         tr_acc, tr_round, test_acc, test_round = [], [], [], []
         config = self.incentive_config
+        self.round_budget_queue_before = self.budget_queue
+        self.round_participation_queues_before = dict(self.participation_queues)
+        self.round_cumulative_contribution_before = self.cumulative_contribution
+        self.round_cumulative_payment_before = self.total_payment
         if config is None:
             self.sample_clients()
             candidate_records = []
@@ -690,37 +794,10 @@ class FjordAggregator(Aggregator):
         if self.c_round % self.log_freq == 0:
             tr_acc, tr_round , test_acc, test_round = self.write_logs()
 
-        record_by_id = {record["client"].clientID: record for record in candidate_records}
-        self.round_client_records = []
-        for client in self.clients:
-            record = record_by_id.get(client.clientID, {})
-            self.round_client_records.append({
-                "round": self.c_round,
-                "client_id": client.clientID,
-                "selected": int(client.clientID in selected_ids),
-                "available": int(client.current_available),
-                "group": client.carbon_group,
-                "d_i": client.data_value,
-                "g_i": client.carbonIntensity,
-                "c_i": client.private_cost,
-                "p_i": record.get("p_i", client.selectgreen_p()),
-                "payment": record.get("payment", 0.0) if client.clientID in selected_ids else 0.0,
-                "utility": record.get("utility", 0.0) if client.clientID in selected_ids else 0.0,
-                "carbon": record.get("carbon", 0.0) if client.clientID in selected_ids else 0.0,
-                "communication_carbon": record.get("communication_carbon", 0.0) if client.clientID in selected_ids else 0.0,
-                "computation_carbon": record.get("computation_carbon", 0.0) if client.clientID in selected_ids else 0.0,
-                "carbon_cost": record.get("carbon_cost", 0.0) if client.clientID in selected_ids else 0.0,
-                "green_score": record.get("green_score", 0.0),
-                "fairness_bonus": record.get("fairness_bonus", 0.0),
-                "marginal_weight": record.get("marginal_weight", 0.0),
-                "linearized_value": record.get("linearized_value", 0.0),
-                "drift_value": record.get("drift_value", 0.0),
-                "participation_queue": self.participation_queues.get(client.clientID, 0.0),
-                "availability_conditioned_rate": (
-                    client.selected_count / max(self.availability_counts.get(client.clientID, 0), 1)
-                ),
-                "selected_count": client.selected_count,
-            })
+        self.round_client_records = self._build_round_client_records(
+            candidate_records,
+            selected_records,
+        )
 
         carbon_weight = config.platform_carbon_weight if config is not None else 1.0
         platform_utility = (
@@ -737,17 +814,32 @@ class FjordAggregator(Aggregator):
             "carbon_cost": round_carbon_cost,
             "model_benefit": round_model_benefit,
             "round_contribution": round_contribution,
+            "cumulative_contribution_before": self.round_cumulative_contribution_before,
             "cumulative_contribution": self.cumulative_contribution,
+            "round_payment": self.round_total_payment,
             "total_payment": self.round_total_payment,
+            "cumulative_payment_before": self.round_cumulative_payment_before,
+            "cumulative_payment": self.total_payment,
             "budget_used": self.round_total_payment,
             "platform_utility": platform_utility,
             "social_welfare": social_welfare,
             "participation_gini": participation_gini([client.selected_count for client in self.clients]),
+            "budget_queue_before": self.round_budget_queue_before,
+            "budget_queue_after": self.budget_queue,
             "budget_queue": self.budget_queue,
+            "mean_participation_queue_before": float(np.mean(list(self.round_participation_queues_before.values()))) if self.round_participation_queues_before else 0.0,
+            "mean_participation_queue_after": float(np.mean(list(self.participation_queues.values()))) if self.participation_queues else 0.0,
             "mean_participation_queue": float(np.mean(list(self.participation_queues.values()))) if self.participation_queues else 0.0,
             "round_fptas_epsilon": self.round_selection_diagnostics.get("epsilon", 0.0),
+            "fptas_kappa": self.round_selection_diagnostics.get("kappa", 0.0),
+            "scaled_selection_objective": self.round_selection_diagnostics.get("scaled_objective", 0),
             "selection_objective": self.round_selection_diagnostics.get("objective", 0.0),
             "selection_candidates": self.round_selection_diagnostics.get("candidate_count", 0),
+            "available_clients": self.round_selection_diagnostics.get("available_count", 0),
+            "feasible_clients": self.round_selection_diagnostics.get("feasible_count", 0),
+            "selection_capacity": self.round_selection_diagnostics.get("max_items", 0),
+            "effective_round_budget": self.round_selection_diagnostics.get("effective_budget", 0.0),
+            "solver_payment": self.round_selection_diagnostics.get("payment", 0.0),
             "selected_clients": len(selected_records),
         }
 

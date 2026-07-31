@@ -32,6 +32,7 @@ class _FakeClient:
         self.upload_rate = 41.0
         self.download_rate = 10.0
         self.current_carbon_coefficient = carbon_intensity
+        self.carbon_group = "test"
 
     def selectgreen_p(self):
         return dynamic_training_strength(
@@ -166,3 +167,20 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     assert all(record["carbon_cost"] == pytest.approx(record["carbon"] * config.carbon_utility_scale) for record in records)
     assert all("linearized_value" in record and "drift_value" in record for record in records)
     assert aggregator.round_selection_diagnostics["epsilon"] <= config.fptas_epsilon
+    assert aggregator.round_selection_diagnostics["available_count"] == len(records)
+    assert "feasible_count" in aggregator.round_selection_diagnostics
+    assert "kappa" in aggregator.round_selection_diagnostics
+
+    selected_ids = {record["client_id"] for record in selected}
+    for client in aggregator.clients:
+        client.selected_count = int(client.clientID in selected_ids)
+    aggregator.round_participation_queues_before = {0: 0.0, 1: 0.5, 2: 1.0}
+    aggregator.participation_queues = {0: 0.1, 1: 0.6, 2: 1.1}
+    aggregator.availability_counts = {0: 1, 1: 1, 2: 1}
+    aggregator.c_round = 1
+    rows = aggregator._build_round_client_records(records, selected)
+    unselected_row = next(row for row in rows if not row["selected"])
+    assert unselected_row["candidate_payment"] is not None
+    assert unselected_row["candidate_carbon_cost"] is not None
+    assert unselected_row["payment"] == 0.0
+    assert unselected_row["participation_queue_before"] != unselected_row["participation_queue_after"]

@@ -13,10 +13,24 @@ import random
 import csv
 import hashlib
 import json
+import os
+import traceback
 import numpy as np
-from datetime import datetime
+from datetime import datetime, timezone
 
 import Carbon
+from experiment_artifacts import (
+    SCHEMA_VERSION,
+    configuration_hash,
+    fs_path,
+    initialize_run_artifacts,
+    json_safe,
+    write_artifact_manifest,
+    write_csv as write_csv_atomic,
+    write_data_artifacts,
+    write_json as write_json_atomic,
+    write_run_status,
+)
 from incentive import IncentiveConfig, participation_gini
 from utils.utils import *
 from utils.constants import *
@@ -98,6 +112,8 @@ def init_clients(args_, root_path, logs_root):
             clientID = task_id + 1,
             #carbonIntensity = random.choice([0.01, 0.1 , 1 , 10 , 100 ,1000]),
         )
+        client.dynamic_rng_seed = args_.seed * 1000003 + task_id
+        client.rng.seed(client.dynamic_rng_seed)
         # here we send value k to the client, and a function attributes a random maximum capability, based on this
         # max_cap the server send a F_max subnetwork
         client.green_compute()
@@ -230,42 +246,123 @@ def configure_clients_for_incentives(clients, config, seed):
         )
 
 
+def _array_fingerprint(values):
+    array = np.ascontiguousarray(np.asarray(values))
+    digest = hashlib.sha256()
+    digest.update(str(array.shape).encode("utf-8"))
+    digest.update(str(array.dtype).encode("utf-8"))
+    if array.dtype.hasobject:
+        digest.update(json.dumps(array.tolist(), ensure_ascii=True).encode("utf-8"))
+    else:
+        digest.update(memoryview(array).cast("B"))
+    return digest.hexdigest()
+
+
+def _class_distribution(labels):
+    labels = np.asarray(labels).reshape(-1)
+    if labels.size == 0:
+        return {}
+    values, counts = np.unique(labels, return_counts=True)
+    return {
+        str(value.item() if isinstance(value, np.generic) else value): int(count)
+        for value, count in zip(values, counts)
+    }
+
+
+def _build_data_artifacts(args_, config, clients, test_clients, data_dir):
+    partition_rows = []
+    for client in clients:
+        train_dataset = client.train_iterator.dataset
+        test_dataset = client.test_iterator.dataset
+        train_labels = _labels_from_dataset(train_dataset)
+        test_labels = _labels_from_dataset(test_dataset)
+        partition_rows.append({
+            "client_id": client.clientID,
+            "train_samples": client.n_train_samples,
+            "test_samples": client.n_test_samples,
+            "train_class_distribution": json.dumps(
+                _class_distribution(train_labels), sort_keys=True, ensure_ascii=False
+            ),
+            "test_class_distribution": json.dumps(
+                _class_distribution(test_labels), sort_keys=True, ensure_ascii=False
+            ),
+            "train_label_fingerprint_sha256": _array_fingerprint(train_labels),
+            "test_label_fingerprint_sha256": _array_fingerprint(test_labels),
+            "client_rng_seed": getattr(client, "dynamic_rng_seed", None),
+            "data_value": client.data_value,
+            "private_cost": client.private_cost,
+            "carbon_group": client.carbon_group,
+            "base_carbon_intensity": client.base_carbon_intensity,
+            "online_probability": client.online_probability,
+            "upload_rate": client.upload_rate,
+            "download_rate": client.download_rate,
+        })
+
+    canonical_rows = json.dumps(
+        json_safe(partition_rows), sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "dataset": args_.experiment,
+        "seed": args_.seed,
+        "data_root": os.path.abspath(data_dir),
+        "train_root": os.path.abspath(os.path.join(data_dir, "train")),
+        "test_root": os.path.abspath(os.path.join(data_dir, "test")),
+        "train_client_count": len(clients),
+        "test_client_count": len(test_clients),
+        "partition_fingerprint_sha256": hashlib.sha256(
+            canonical_rows.encode("utf-8")
+        ).hexdigest(),
+        "partition_fingerprint_scope": (
+            "ordered client ids, sample counts, label arrays, and configured dynamic profiles"
+        ),
+        "client_directory_order": "lexicographic",
+        "dynamic_state_generation": {
+            "carbon_mode": config.carbon_mode,
+            "availability_mode": config.availability_mode,
+            "profile_seed": args_.seed,
+            "client_rng_seed_formula": "seed * 1000003 + zero_based_client_index",
+            "realized_states_table": "client_rounds.csv",
+        },
+    }
+    return manifest, partition_rows
+
+
 def _write_csv(path, fieldnames, rows):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="") as csvfile:
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv_atomic(path, fieldnames, rows)
 
 
 def _append_csv(path, fieldnames, row):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    write_header = not os.path.exists(path)
-    with open(path, "a", newline="") as csvfile:
+    os.makedirs(fs_path(os.path.dirname(path)), exist_ok=True)
+    write_header = not os.path.exists(fs_path(path))
+    if not write_header:
+        with open(fs_path(path), "r", newline="", encoding="utf-8") as existing_file:
+            existing_fields = next(csv.reader(existing_file), [])
+        if existing_fields != list(fieldnames):
+            raise RuntimeError(
+                f"CSV schema mismatch for {path}; start a new experiment group instead of mixing schemas."
+            )
+    with open(fs_path(path), "a", newline="", encoding="utf-8") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction="ignore")
         if write_header:
             writer.writeheader()
         writer.writerow(row)
+        csvfile.flush()
+        os.fsync(csvfile.fileno())
 
 
-def _json_safe(value):
-    if isinstance(value, dict):
-        return {str(k): _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(v) for v in value]
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    if hasattr(value, "__dict__"):
-        return _json_safe(vars(value))
-    return value
-
-
-def _write_json(path, payload):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as jsonfile:
-        json.dump(_json_safe(payload), jsonfile, indent=2, sort_keys=True)
+def _append_csv_rows(path, fieldnames, rows):
+    if not rows:
+        return
+    os.makedirs(fs_path(os.path.dirname(path)), exist_ok=True)
+    write_header = not os.path.exists(fs_path(path))
+    with open(fs_path(path), "a", newline="", encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction="ignore")
+        if write_header:
+            writer.writeheader()
+        writer.writerows(rows)
+        csvfile.flush()
+        os.fsync(csvfile.fileno())
 
 
 def _safe_path_token(value):
@@ -275,49 +372,27 @@ def _safe_path_token(value):
     return token
 
 
-def _base_result_id(args_, config):
-    parts = [
-        args_.experiment,
-        args_.method,
-        config.mechanism,
-        f"seed{args_.seed}",
-        f"a{config.alpha}",
-        f"b{config.beta}",
-        f"g{config.gamma}",
-        f"budget{config.round_budget}",
-        f"sr{args_.sampling_rate}",
-        config.ablation,
-        config.carbon_mode,
-        config.cost_mode,
-        config.availability_mode,
-        config.selection_rule,
-    ]
-    return "_".join(_safe_path_token(part) for part in parts)
+def _base_result_id(args_, config, launched_at=None):
+    launched_at = launched_at or datetime.now(timezone.utc)
+    timestamp = launched_at.strftime("%Y%m%dT%H%M%SZ")
+    return f"r_{timestamp}_{configuration_hash(args_, config)[:8]}"
 
 
 def _reserve_result_dir(parent_dir, result_name):
-    os.makedirs(parent_dir, exist_ok=True)
+    os.makedirs(fs_path(parent_dir), exist_ok=True)
     candidate = os.path.join(parent_dir, result_name)
-    if not os.path.exists(candidate):
-        os.makedirs(candidate)
+    if not os.path.exists(fs_path(candidate)):
+        os.makedirs(fs_path(candidate))
         return candidate
 
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for repeat_idx in range(1, 1000):
         repeated = os.path.join(parent_dir, f"{result_name}_repeat{repeat_idx:03d}_{timestamp}")
-        if not os.path.exists(repeated):
-            os.makedirs(repeated)
+        if not os.path.exists(fs_path(repeated)):
+            os.makedirs(fs_path(repeated))
             return repeated
 
     raise RuntimeError("Unable to reserve a non-overwriting result directory.")
-
-
-def _compact_result_id(result_id, max_length=96):
-    if len(result_id) <= max_length:
-        return result_id
-    digest = hashlib.md5(result_id.encode("utf-8")).hexdigest()[:10]
-    prefix = result_id[:max_length - len(digest) - 1].rstrip("_-.")
-    return f"{prefix}_{digest}"
 
 
 def _base_experiment_group(args_, config):
@@ -330,32 +405,40 @@ def _base_experiment_group(args_, config):
 def _experiment_group_dir(args_, config):
     group = getattr(args_, "experiment_group", "")
     if group == ".":
-        group_dir = args_.results_root
+        group_dir = os.path.abspath(args_.results_root)
         group = os.path.basename(os.path.normpath(group_dir))
-        os.makedirs(group_dir, exist_ok=True)
+        os.makedirs(fs_path(group_dir), exist_ok=True)
         return _safe_path_token(group), group_dir
     if not group:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         group = f"{timestamp}_{_base_experiment_group(args_, config)}"
     group = _safe_path_token(group)
-    group_dir = os.path.join(args_.results_root, group)
-    os.makedirs(group_dir, exist_ok=True)
+    group_dir = os.path.abspath(os.path.join(args_.results_root, group))
+    os.makedirs(fs_path(group_dir), exist_ok=True)
     return group, group_dir
 
 
-def _single_run_parent_dir(group_dir, args_):
+def _single_run_parent_dir(group_dir, args_, config):
     return os.path.join(
         group_dir,
         _safe_path_token(args_.experiment),
-        _safe_path_token(f"seed{args_.seed}")
+        _safe_path_token(f"seed{args_.seed}"),
+        _safe_path_token(config.mechanism),
     )
 
 
-def _experiment_metadata(args_, config, result_id="", result_dir=""):
+def _experiment_metadata(
+        args_, config, result_id="", result_dir="", run_key="", config_hash=""
+):
     experiment_group = getattr(args_, "experiment_group", "")
     return {
+        "schema_version": SCHEMA_VERSION,
         "experiment_group": experiment_group,
+        "suite_task_id": getattr(args_, "suite_task_id", ""),
+        "run_id": result_id,
         "result_id": result_id,
+        "run_key": run_key,
+        "config_hash": config_hash,
         "result_dir": result_dir,
         "method": args_.method,
         "mechanism": config.mechanism,
@@ -422,7 +505,14 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
     ]
     result_id = final.get("result_id", "")
     result_dir = final.get("result_dir", "")
-    summary = _experiment_metadata(args_, config, result_id=result_id, result_dir=result_dir)
+    summary = _experiment_metadata(
+        args_,
+        config,
+        result_id=result_id,
+        result_dir=result_dir,
+        run_key=final.get("run_key", ""),
+        config_hash=final.get("config_hash", ""),
+    )
     summary.update({
         "final_accuracy": final_accuracy,
         "final_loss": final.get("loss", 0.0),
@@ -444,21 +534,59 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
     return summary
 
 
-def run_experiment(args_):
-    torch.manual_seed(args_.seed)
-    random.seed(args_.seed)
-    np.random.seed(args_.seed)
+def _result_fieldnames():
+    metadata_fields = [
+        "schema_version", "experiment_group", "suite_task_id", "run_id", "result_id",
+        "run_key", "config_hash", "result_dir", "method", "mechanism", "dataset",
+        "seed", "alpha", "beta", "gamma", "round_budget", "total_budget",
+        "sampling_rate", "ablation", "carbon_mode", "cost_mode", "availability_mode",
+        "selection_rule", "platform_value_max", "saturation_xi", "platform_carbon_weight",
+        "lyapunov_nu", "average_budget", "min_participation_rate", "fptas_epsilon",
+        "fptas_additive_tolerance", "adaptive_fptas", "carbon_utility_scale",
+    ]
+    global_fields = [
+        "round", *metadata_fields, "accuracy", "loss", "train_accuracy", "train_loss",
+        "test_accuracy", "test_loss", "total_carbon", "computation_carbon",
+        "communication_carbon", "carbon_cost", "model_benefit", "round_contribution",
+        "cumulative_contribution_before", "cumulative_contribution", "round_payment",
+        "total_payment", "cumulative_payment_before", "cumulative_payment", "platform_utility",
+        "social_welfare", "budget_used", "participation_gini", "budget_queue_before",
+        "budget_queue_after", "budget_queue", "mean_participation_queue_before",
+        "mean_participation_queue_after", "mean_participation_queue", "round_fptas_epsilon",
+        "fptas_kappa", "scaled_selection_objective", "selection_objective",
+        "selection_candidates", "available_clients", "feasible_clients",
+        "selection_capacity", "effective_round_budget", "solver_payment", "selected_clients",
+    ]
+    client_fields = [
+        "round", *metadata_fields, "client_id", "selected", "available", "selection_outcome",
+        "group", "d_i", "g_i", "c_i", "p_i", "candidate_payment", "candidate_utility",
+        "candidate_contribution", "candidate_carbon", "candidate_communication_carbon",
+        "candidate_computation_carbon", "candidate_carbon_cost", "candidate_private_cost",
+        "payment", "utility", "carbon", "communication_carbon", "computation_carbon",
+        "carbon_cost", "green_score", "fairness_bonus", "marginal_weight",
+        "linearized_value", "drift_value", "drift_value_positive", "ir_feasible",
+        "budget_feasible", "positive_objective", "solver_feasible",
+        "participation_queue_before", "participation_queue_after", "participation_queue",
+        "availability_count", "availability_conditioned_rate", "selected_count_before",
+        "selected_count_after", "selected_count",
+    ]
+    summary_fields = [
+        *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
+        "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
+        "social_welfare", "participation_gini", "min_group_participation",
+        "min_availability_conditioned_rate", "final_budget_queue",
+        "final_mean_participation_queue", "target_accuracy", "target_round", "target_carbon",
+    ]
+    return global_fields, client_fields, summary_fields
 
+
+def _run_experiment_body(
+        args_, incentive_config, experiment_group, group_dir, result_dir, result_id,
+        run_key, config_hash,
+):
     data_dir = get_data_dir(args_.experiment)
-    incentive_config = build_incentive_config(args_)
-    experiment_group, group_dir = _experiment_group_dir(args_, incentive_config)
-    args_.experiment_group = experiment_group
-    result_parent_dir = _single_run_parent_dir(group_dir, args_)
-    result_dir = _reserve_result_dir(result_parent_dir, _safe_path_token(incentive_config.mechanism))
-    result_id = os.path.basename(result_dir)
-
     if "logs_root" in args_:
-        logs_root = os.path.join(args_.logs_root, result_id)
+        logs_root = os.path.join(os.path.abspath(args_.logs_root), result_id)
     else:
         logs_root = os.path.join(result_dir, "tensorboard")
 
@@ -466,7 +594,7 @@ def run_experiment(args_):
     clients = init_clients(
         args_,
         root_path=os.path.join(data_dir, "train"),
-        logs_root=os.path.join(logs_root, "train")
+        logs_root=os.path.join(logs_root, "train"),
     )
     configure_clients_for_incentives(clients, incentive_config, args_.seed)
 
@@ -474,8 +602,12 @@ def run_experiment(args_):
     test_clients = init_clients(
         args_,
         root_path=os.path.join(data_dir, "test"),
-        logs_root=os.path.join(logs_root, "test")
+        logs_root=os.path.join(logs_root, "test"),
     )
+    data_manifest, partition_rows = _build_data_artifacts(
+        args_, incentive_config, clients, test_clients, data_dir
+    )
+    write_data_artifacts(result_dir, data_manifest, partition_rows)
 
     logs_path = os.path.join(logs_root, "train", "global")
     os.makedirs(logs_path, exist_ok=True)
@@ -485,47 +617,48 @@ def run_experiment(args_):
     os.makedirs(logs_path, exist_ok=True)
     global_test_logger = SummaryWriter(logs_path)
 
-    global_learners_ensemble = \
-        get_learners_ensemble(
-            n_learners=args_.n_learners,
-            name=args_.experiment,
-            device=args_.device,
-            optimizer_name=args_.optimizer,
-            scheduler_name=args_.lr_scheduler,
-            initial_lr=args_.lr,
-            input_dim=args_.input_dimension,
-            output_dim=args_.output_dimension,
-            n_rounds=args_.n_rounds,
-            seed=args_.seed,
-            mu=args_.mu
-        )
+    global_learners_ensemble = get_learners_ensemble(
+        n_learners=args_.n_learners,
+        name=args_.experiment,
+        device=args_.device,
+        optimizer_name=args_.optimizer,
+        scheduler_name=args_.lr_scheduler,
+        initial_lr=args_.lr,
+        input_dim=args_.input_dimension,
+        output_dim=args_.output_dimension,
+        n_rounds=args_.n_rounds,
+        seed=args_.seed,
+        mu=args_.mu,
+    )
 
-    if args_.decentralized:
-        aggregator_type = 'decentralized'
-    else:
-        aggregator_type = AGGREGATOR_TYPE[args_.method]
+    aggregator_type = "decentralized" if args_.decentralized else AGGREGATOR_TYPE[args_.method]
+    aggregator = get_aggregator(
+        aggregator_type=aggregator_type,
+        clients=clients,
+        global_learners_ensemble=global_learners_ensemble,
+        lr_lambda=args_.lr_lambda,
+        lr=args_.lr,
+        q=args_.q,
+        mu=args_.mu,
+        communication_probability=args_.communication_probability,
+        sampling_rate=args_.sampling_rate,
+        log_freq=args_.log_freq,
+        global_train_logger=global_train_logger,
+        global_test_logger=global_test_logger,
+        test_clients=test_clients,
+        verbose=args_.verbose,
+        seed=args_.seed,
+        k=args_.k,
+        incentive_config=incentive_config,
+    )
 
-    aggregator =\
-        get_aggregator(
-            aggregator_type=aggregator_type,
-            clients=clients,
-            global_learners_ensemble=global_learners_ensemble,
-            lr_lambda=args_.lr_lambda,
-            lr=args_.lr,
-            q=args_.q,
-            mu=args_.mu,
-            communication_probability=args_.communication_probability,
-            sampling_rate=args_.sampling_rate,
-            log_freq=args_.log_freq,
-            global_train_logger=global_train_logger,
-            global_test_logger=global_test_logger,
-            test_clients=test_clients,
-            verbose=args_.verbose,
-            seed=args_.seed,
-            k=args_.k,
-            incentive_config=incentive_config
-        )
-    tr_acc, tr_round ,test_acc, test_round, carbonEmmited= [], [], [], [], []
+    global_fields, client_fields, summary_fields = _result_fieldnames()
+    global_path = os.path.join(result_dir, "global_rounds.csv")
+    client_path = os.path.join(result_dir, "client_rounds.csv")
+    _write_csv(global_path, global_fields, [])
+    _write_csv(client_path, client_fields, [])
+
+    tr_acc, tr_round, test_acc, test_round, carbon_emitted = [], [], [], [], []
     global_rows, client_rows = [], []
     print("Training..")
     pbar = tqdm(total=args_.n_rounds)
@@ -533,123 +666,256 @@ def run_experiment(args_):
     last_loss = 0.0
     last_train_accuracy = 0.0
     last_train_loss = 0.0
+    metadata = _experiment_metadata(
+        args_, incentive_config, result_id, result_dir, run_key, config_hash
+    )
 
-    for _ in range(args_.n_rounds):
-        torch.cuda.empty_cache()
-        tr_1, tr_2, testa, testr, _, _, _, _, _ = aggregator.mix()
-        if len(testa) > 0:
-            tr_acc.append(tr_1[0])
-            tr_round.append(tr_2[0])
-            test_acc.append(testa[0])
-            test_round.append(testr[0])
-            last_accuracy = aggregator.latest_test_accuracy
-            last_loss = aggregator.latest_test_loss
-            last_train_accuracy = aggregator.latest_train_accuracy
-            last_train_loss = aggregator.latest_train_loss
-        round_record = dict(aggregator.round_global_record)
-        round_record.update(_experiment_metadata(args_, incentive_config, result_id=result_id, result_dir=result_dir))
-        round_record.update({
-            "accuracy": last_accuracy,
-            "loss": last_loss,
-            "train_accuracy": last_train_accuracy,
-            "train_loss": last_train_loss,
-            "test_accuracy": last_accuracy,
-            "test_loss": last_loss,
-        })
-        global_rows.append(round_record)
-        for row in aggregator.round_client_records:
-            client_row = dict(row)
-            client_row.update(_experiment_metadata(args_, incentive_config, result_id=result_id, result_dir=result_dir))
-            client_rows.append(client_row)
-        carbonEmmited.append(round_record.get("total_carbon", 0.0))
-        pbar.update(1)
-    pbar.close()
+    try:
+        for _ in range(args_.n_rounds):
+            torch.cuda.empty_cache()
+            tr_1, tr_2, testa, testr, _, _, _, _, _ = aggregator.mix()
+            if len(testa) > 0:
+                tr_acc.append(tr_1[0])
+                tr_round.append(tr_2[0])
+                test_acc.append(testa[0])
+                test_round.append(testr[0])
+                last_accuracy = aggregator.latest_test_accuracy
+                last_loss = aggregator.latest_test_loss
+                last_train_accuracy = aggregator.latest_train_accuracy
+                last_train_loss = aggregator.latest_train_loss
+
+            round_record = dict(aggregator.round_global_record)
+            round_record.update(metadata)
+            round_record.update({
+                "accuracy": last_accuracy,
+                "loss": last_loss,
+                "train_accuracy": last_train_accuracy,
+                "train_loss": last_train_loss,
+                "test_accuracy": last_accuracy,
+                "test_loss": last_loss,
+            })
+            round_client_rows = []
+            for row in aggregator.round_client_records:
+                client_row = dict(row)
+                client_row.update(metadata)
+                round_client_rows.append(client_row)
+
+            global_rows.append(round_record)
+            client_rows.extend(round_client_rows)
+            _append_csv_rows(global_path, global_fields, [round_record])
+            _append_csv_rows(client_path, client_fields, round_client_rows)
+            write_run_status(
+                result_dir,
+                "running",
+                last_completed_round=round_record["round"],
+                global_row_count=len(global_rows),
+                client_row_count=len(client_rows),
+            )
+            carbon_emitted.append(round_record.get("total_carbon", 0.0))
+            pbar.update(1)
+    finally:
+        pbar.close()
 
     if "save_path" in args_:
-        save_root = os.path.join(args_.save_path)
-        os.makedirs(save_root, exist_ok=True)
+        save_root = os.path.join(os.path.abspath(args_.save_path), result_id)
+        os.makedirs(fs_path(save_root), exist_ok=True)
         aggregator.save_state(save_root)
 
-    metadata_fields = [
-        "experiment_group", "result_id", "result_dir", "method", "mechanism", "dataset", "seed", "alpha", "beta", "gamma", "round_budget",
-        "total_budget", "sampling_rate", "ablation", "carbon_mode", "cost_mode",
-        "availability_mode", "selection_rule", "platform_value_max", "saturation_xi",
-        "platform_carbon_weight", "lyapunov_nu", "average_budget", "min_participation_rate",
-        "fptas_epsilon", "fptas_additive_tolerance", "adaptive_fptas", "carbon_utility_scale"
-    ]
-    global_fields = [
-        "round", *metadata_fields, "accuracy", "loss",
-        "train_accuracy", "train_loss", "test_accuracy", "test_loss", "total_carbon",
-        "computation_carbon", "communication_carbon", "carbon_cost", "model_benefit",
-        "round_contribution", "cumulative_contribution", "total_payment", "platform_utility",
-        "social_welfare", "budget_used", "participation_gini", "budget_queue",
-        "mean_participation_queue", "round_fptas_epsilon", "selection_objective",
-        "selection_candidates", "selected_clients"
-    ]
-    client_fields = [
-        "round", *metadata_fields, "client_id", "selected", "available",
-        "group", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon",
-        "communication_carbon", "computation_carbon", "carbon_cost", "green_score",
-        "fairness_bonus", "marginal_weight", "linearized_value", "drift_value",
-        "participation_queue", "availability_conditioned_rate", "selected_count"
-    ]
-    summary_fields = [
-        *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
-        "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
-        "social_welfare", "participation_gini", "min_group_participation",
-        "min_availability_conditioned_rate", "final_budget_queue", "final_mean_participation_queue",
-        "target_accuracy", "target_round", "target_carbon"
-    ]
     summary = _summarize_run(args_, incentive_config, global_rows, client_rows, clients)
-    config_payload = {
-        "args": vars(args_),
-        "incentive_config": vars(incentive_config),
-        "result": {
-            "experiment_group": experiment_group,
-            "result_id": result_id,
-            "result_dir": result_dir,
-            "group_dir": group_dir,
-        },
-    }
-    metrics_payload = {
-        "config": config_payload,
-        "global_rounds": global_rows,
-        "client_rounds": client_rows,
-        "summary": summary,
-    }
-
-    _write_csv(os.path.join(result_dir, "metrics.csv"), global_fields, global_rows)
-    _write_csv(os.path.join(result_dir, "global_rounds.csv"), global_fields, global_rows)
-    _write_csv(os.path.join(result_dir, "client_rounds.csv"), client_fields, client_rows)
     _write_csv(os.path.join(result_dir, "summary.csv"), summary_fields, [summary])
-    _write_json(os.path.join(result_dir, "config.json"), config_payload)
-    _write_json(os.path.join(result_dir, "metrics.json"), metrics_payload)
+    write_json_atomic(
+        os.path.join(result_dir, "metrics.json"),
+        {
+            "schema_version": SCHEMA_VERSION,
+            "run_id": result_id,
+            "run_key": run_key,
+            "canonical_artifacts": {
+                "global_rounds": "global_rounds.csv",
+                "client_rounds": "client_rounds.csv",
+                "summary": "summary.csv",
+                "configuration": "run_config.json",
+            },
+            "summary": summary,
+        },
+    )
+    return tr_acc, tr_round, test_acc, test_round, carbon_emitted
 
+
+def _append_run_index(group_dir, args_, config, run_info):
     index_fields = [
-        "experiment_group", "dataset", "seed", "mechanism", "method",
-        "result_id", "result_dir", "metrics_csv", "client_rounds_csv",
-        "summary_csv", "config_json", "metrics_json"
+        "schema_version", "experiment_group", "suite_task_id", "dataset", "seed",
+        "mechanism", "method", "run_id", "result_id", "run_key", "config_hash",
+        "status", "result_dir", "global_rounds_csv", "client_rounds_csv", "summary_csv",
+        "run_config_json", "run_status_json", "metrics_json", "artifact_manifest_csv",
     ]
+    result_dir = run_info["result_dir"]
     _append_csv(
         os.path.join(group_dir, "index.csv"),
         index_fields,
         {
-            "experiment_group": experiment_group,
+            "schema_version": SCHEMA_VERSION,
+            "experiment_group": run_info["experiment_group"],
+            "suite_task_id": getattr(args_, "suite_task_id", ""),
             "dataset": args_.experiment,
             "seed": args_.seed,
-            "mechanism": incentive_config.mechanism,
+            "mechanism": config.mechanism,
             "method": args_.method,
-            "result_id": result_id,
+            "run_id": run_info["run_id"],
+            "result_id": run_info["run_id"],
+            "run_key": run_info["run_key"],
+            "config_hash": run_info["config_hash"],
+            "status": "completed",
             "result_dir": result_dir,
-            "metrics_csv": os.path.join(result_dir, "metrics.csv"),
+            "global_rounds_csv": os.path.join(result_dir, "global_rounds.csv"),
             "client_rounds_csv": os.path.join(result_dir, "client_rounds.csv"),
             "summary_csv": os.path.join(result_dir, "summary.csv"),
-            "config_json": os.path.join(result_dir, "config.json"),
+            "run_config_json": os.path.join(result_dir, "run_config.json"),
+            "run_status_json": os.path.join(result_dir, "run_status.json"),
             "metrics_json": os.path.join(result_dir, "metrics.json"),
-        }
+            "artifact_manifest_csv": os.path.join(result_dir, "artifact_manifest.csv"),
+        },
     )
 
-    return tr_acc, tr_round, test_acc, test_round, carbonEmmited
+
+def _update_standalone_manifest(group_dir, args_, config, run_info, status, error=None):
+    manifest_path = os.path.join(group_dir, "manifest.json")
+    if os.path.isfile(fs_path(manifest_path)):
+        with open(fs_path(manifest_path), "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        if manifest.get("package_type") not in {None, "standalone_runs"}:
+            raise RuntimeError(
+                "Cannot append an unregistered standalone run to a benchmark-suite package."
+            )
+    else:
+        manifest = {
+            "schema_version": SCHEMA_VERSION,
+            "package_type": "standalone_runs",
+            "experiment_group": run_info["experiment_group"],
+            "experiment_group_dir": group_dir,
+            "created_at_utc": run_info["started_at_utc"],
+            "runs": [],
+        }
+
+    task = next(
+        (
+            row for row in manifest["runs"]
+            if row.get("task_id") == run_info["suite_task_id"]
+        ),
+        None,
+    )
+    if task is None:
+        task = {
+            "task_id": run_info["suite_task_id"],
+            "dataset": args_.experiment,
+            "seed": args_.seed,
+            "mechanism": config.mechanism,
+            "run_id": run_info["run_id"],
+            "run_key": run_info["run_key"],
+            "config_hash": run_info["config_hash"],
+            "started_at_utc": run_info["started_at_utc"],
+        }
+        manifest["runs"].append(task)
+    task["status"] = status
+    if status in {"completed", "failed"}:
+        task["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
+    if error is not None:
+        task["error"] = error
+
+    statuses = {row.get("status") for row in manifest["runs"]}
+    if "failed" in statuses:
+        manifest["status"] = "failed"
+    elif statuses == {"completed"}:
+        manifest["status"] = "completed"
+    else:
+        manifest["status"] = "running"
+    write_json_atomic(manifest_path, manifest)
+
+
+def run_experiment(args_):
+    torch.manual_seed(args_.seed)
+    random.seed(args_.seed)
+    np.random.seed(args_.seed)
+
+    incentive_config = build_incentive_config(args_)
+    experiment_group, group_dir = _experiment_group_dir(args_, incentive_config)
+    args_.experiment_group = experiment_group
+    launched_at = datetime.now(timezone.utc)
+    config_hash = configuration_hash(args_, incentive_config)
+    result_parent_dir = _single_run_parent_dir(group_dir, args_, incentive_config)
+    result_id = _base_result_id(args_, incentive_config, launched_at)
+    result_dir = os.path.abspath(_reserve_result_dir(result_parent_dir, result_id))
+    run_key = os.path.relpath(result_dir, group_dir).replace(os.sep, "/")
+    run_info = {
+        "schema_version": SCHEMA_VERSION,
+        "experiment_group": experiment_group,
+        "suite_task_id": getattr(args_, "suite_task_id", ""),
+        "run_id": os.path.basename(result_dir),
+        "run_key": run_key,
+        "config_hash": config_hash,
+        "result_dir": result_dir,
+        "group_dir": group_dir,
+        "dataset": args_.experiment,
+        "seed": args_.seed,
+        "mechanism": incentive_config.mechanism,
+        "started_at_utc": launched_at.isoformat(),
+    }
+    standalone_manifest = not getattr(args_, "suite_task_id", "")
+    if standalone_manifest:
+        args_.suite_task_id = f"single_{run_info['run_id']}"
+        run_info["suite_task_id"] = args_.suite_task_id
+        _update_standalone_manifest(
+            group_dir, args_, incentive_config, run_info, "running"
+        )
+
+    try:
+        initialize_run_artifacts(result_dir, args_, incentive_config, run_info)
+        outputs = _run_experiment_body(
+            args_,
+            incentive_config,
+            experiment_group,
+            group_dir,
+            result_dir,
+            run_info["run_id"],
+            run_key,
+            config_hash,
+        )
+        write_run_status(
+            result_dir,
+            "completed",
+            last_completed_round=args_.n_rounds,
+        )
+        write_artifact_manifest(result_dir)
+        _append_run_index(group_dir, args_, incentive_config, run_info)
+        if standalone_manifest:
+            _update_standalone_manifest(
+                group_dir, args_, incentive_config, run_info, "completed"
+            )
+        return outputs
+    except BaseException as error:
+        write_run_status(
+            result_dir,
+            "failed",
+            error_type=type(error).__name__,
+            error_message=str(error),
+            traceback=traceback.format_exc(),
+        )
+        try:
+            write_artifact_manifest(result_dir)
+        except (OSError, ValueError):
+            pass
+        if standalone_manifest:
+            try:
+                _update_standalone_manifest(
+                    group_dir,
+                    args_,
+                    incentive_config,
+                    run_info,
+                    "failed",
+                    error=f"{type(error).__name__}: {error}",
+                )
+            except (OSError, ValueError, RuntimeError):
+                pass
+        raise
 
 if __name__ == "__main__":
     torch.backends.cudnn.deterministic = True

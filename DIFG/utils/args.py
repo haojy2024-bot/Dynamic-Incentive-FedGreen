@@ -348,6 +348,12 @@ def parse_args(args_list=None):
         default=""
     )
     parser.add_argument(
+        "--suite_task_id",
+        help="stable task identifier assigned by the benchmark suite",
+        type=str,
+        default=""
+    )
+    parser.add_argument(
         "--target_accuracy",
         help="target accuracy used for summary carbon-to-target metrics",
         type=float,

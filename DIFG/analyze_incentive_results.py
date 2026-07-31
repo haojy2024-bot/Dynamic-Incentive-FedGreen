@@ -4,25 +4,35 @@ Usage:
     python analyze_incentive_results.py --results_root experiment_results --output_dir experiment_analysis
 """
 import argparse
+import csv
 from datetime import datetime
 import glob
+import json
 import os
 
 import pandas as pd
 import matplotlib.pyplot as plt
+
+from experiment_artifacts import SCHEMA_VERSION, file_sha256, fs_path
 
 
 def _safe_path_token(value):
     return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "-" for ch in str(value))
 
 
-def _load_csvs(results_root, filename):
-    paths = sorted(set(glob.glob(os.path.join(results_root, "**", filename), recursive=True)))
+def _load_csvs(results_root, filename, paths=None):
+    if paths is None:
+        paths = glob.glob(os.path.join(results_root, "**", filename), recursive=True)
+    paths = sorted(set(os.path.abspath(path) for path in paths))
     frames = []
     for path in paths:
-        frame = pd.read_csv(path)
+        frame = pd.read_csv(fs_path(path))
         frame["source_path"] = path
-        frame["source_result_id"] = os.path.basename(os.path.dirname(path))
+        fallback_result_id = os.path.basename(os.path.dirname(path))
+        if "result_id" in frame:
+            frame["source_result_id"] = frame["result_id"].fillna(fallback_result_id)
+        else:
+            frame["source_result_id"] = fallback_result_id
         relative_parent = os.path.relpath(os.path.dirname(path), results_root)
         parts = relative_parent.split(os.sep)
         if "experiment_group" not in frame:
@@ -31,6 +41,136 @@ def _load_csvs(results_root, filename):
     if not frames:
         return pd.DataFrame()
     return pd.concat(frames, ignore_index=True)
+
+
+def _read_json(path):
+    with open(fs_path(path), "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _resolve_artifact_path(results_root, value):
+    if not value:
+        return ""
+    return os.path.abspath(value if os.path.isabs(value) else os.path.join(results_root, value))
+
+
+def _integrity_issues(artifact_manifest_path):
+    issues = []
+    result_dir = os.path.dirname(artifact_manifest_path)
+    with open(fs_path(artifact_manifest_path), "r", newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    canonical_rows = [row for row in rows if str(row.get("canonical", "0")) == "1"]
+    if not canonical_rows:
+        return ["artifact_manifest.csv has no canonical artifacts"]
+    for row in canonical_rows:
+        relative_path = row.get("relative_path", "")
+        artifact_path = os.path.join(result_dir, relative_path.replace("/", os.sep))
+        if not os.path.isfile(fs_path(artifact_path)):
+            issues.append(f"canonical artifact is missing: {relative_path}")
+            continue
+        expected_hash = row.get("sha256", "")
+        if not expected_hash or file_sha256(artifact_path) != expected_hash:
+            issues.append(f"canonical artifact hash mismatch: {relative_path}")
+    return issues
+
+
+def _indexed_run_sources(results_root):
+    manifest_path = os.path.join(results_root, "manifest.json")
+    index_path = os.path.join(results_root, "index.csv")
+    report = []
+    issues = []
+    if not os.path.isfile(fs_path(manifest_path)):
+        report.append({
+            "validation_status": "unverified",
+            "issue": "manifest.json is missing; legacy recursive discovery was used",
+        })
+        return None, report, [report[-1]["issue"]]
+
+    manifest = _read_json(manifest_path)
+    tasks = manifest.get("runs") or []
+    manifest_schema = str(manifest.get("schema_version", ""))
+    if not tasks:
+        report.append({
+            "validation_status": "unverified",
+            "issue": "manifest.json does not contain an expected runs list",
+        })
+        return None, report, [report[-1]["issue"]]
+
+    index_rows = []
+    if os.path.isfile(fs_path(index_path)):
+        with open(fs_path(index_path), "r", newline="", encoding="utf-8") as handle:
+            index_rows = list(csv.DictReader(handle))
+    rows_by_task = {}
+    for row in index_rows:
+        rows_by_task.setdefault(row.get("suite_task_id", ""), []).append(row)
+
+    source_columns = {
+        "global_rounds": "global_rounds_csv",
+        "client_rounds": "client_rounds_csv",
+        "summary": "summary_csv",
+    }
+    sources = {name: [] for name in source_columns}
+    for task in tasks:
+        task_id = task.get("task_id", "")
+        task_issues = []
+        matches = rows_by_task.get(task_id, [])
+        index_row = matches[0] if len(matches) == 1 else None
+        if task.get("status") != "completed":
+            task_issues.append(f"manifest task status is {task.get('status', 'missing')}")
+        if not matches:
+            task_issues.append("completed run is missing from index.csv")
+        elif len(matches) > 1:
+            task_issues.append("suite_task_id occurs more than once in index.csv")
+
+        status_value = "missing"
+        resolved_paths = {}
+        if index_row is not None:
+            if str(index_row.get("schema_version", "")) != SCHEMA_VERSION:
+                task_issues.append("index schema_version does not match the current schema")
+            if index_row.get("status") != "completed":
+                task_issues.append(f"index status is {index_row.get('status', 'missing')}")
+            status_path = _resolve_artifact_path(results_root, index_row.get("run_status_json", ""))
+            if not os.path.isfile(fs_path(status_path)):
+                task_issues.append("run_status.json is missing")
+            else:
+                status_value = _read_json(status_path).get("status", "missing")
+                if status_value != "completed":
+                    task_issues.append(f"run status is {status_value}")
+            for table, column in source_columns.items():
+                artifact_path = _resolve_artifact_path(results_root, index_row.get(column, ""))
+                resolved_paths[table] = artifact_path
+                if not os.path.isfile(fs_path(artifact_path)):
+                    task_issues.append(f"{column} is missing")
+            for column in ("run_config_json", "artifact_manifest_csv"):
+                artifact_path = _resolve_artifact_path(results_root, index_row.get(column, ""))
+                if not os.path.isfile(fs_path(artifact_path)):
+                    task_issues.append(f"{column} is missing")
+                elif column == "artifact_manifest_csv":
+                    task_issues.extend(_integrity_issues(artifact_path))
+
+        if manifest_schema != SCHEMA_VERSION:
+            task_issues.append("manifest schema_version does not match the current schema")
+
+        validation_status = "complete" if not task_issues else "incomplete"
+        report.append({
+            "task_id": task_id,
+            "dataset": task.get("dataset", ""),
+            "seed": task.get("seed", ""),
+            "mechanism": task.get("mechanism", ""),
+            "manifest_status": task.get("status", ""),
+            "index_match_count": len(matches),
+            "run_status": status_value,
+            "validation_status": validation_status,
+            "issue": "; ".join(task_issues),
+            **{f"{table}_path": resolved_paths.get(table, "") for table in source_columns},
+        })
+        if task_issues:
+            issues.extend(f"{task_id}: {issue}" for issue in task_issues)
+        else:
+            for table, artifact_path in resolved_paths.items():
+                sources[table].append(artifact_path)
+
+    return sources, report, issues
 
 
 def _reserve_output_dir(output_dir, repeat_inside=False):
@@ -155,16 +295,43 @@ def _save_pareto(df, output_path):
     plt.close()
 
 
-def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis"):
+def analyze(
+        results_root, output_dir, analysis_group="", analysis_name="analysis",
+        require_complete=False,
+):
+    results_root = os.path.abspath(results_root)
     output_dir = _resolve_analysis_output_dir(results_root, output_dir, analysis_group, analysis_name)
     figures_dir = os.path.join(output_dir, "figures")
     figure_data_dir = os.path.join(output_dir, "figure_data")
     os.makedirs(figures_dir, exist_ok=True)
     os.makedirs(figure_data_dir, exist_ok=True)
     print(f"Saving analysis outputs to {output_dir}", flush=True)
-    client_df = _load_csvs(results_root, "client_rounds.csv")
-    global_df = _load_csvs(results_root, "global_rounds.csv")
-    summary_df = _load_csvs(results_root, "summary.csv")
+    indexed_sources, completeness_rows, completeness_issues = _indexed_run_sources(results_root)
+    pd.DataFrame(completeness_rows).to_csv(
+        os.path.join(output_dir, "completeness_report.csv"), index=False
+    )
+    if completeness_issues:
+        for issue in completeness_issues:
+            print(f"Completeness warning: {issue}", flush=True)
+        if require_complete:
+            raise RuntimeError(
+                "Experiment package is incomplete; see completeness_report.csv for details."
+            )
+
+    if indexed_sources is None:
+        client_df = _load_csvs(results_root, "client_rounds.csv")
+        global_df = _load_csvs(results_root, "global_rounds.csv")
+        summary_df = _load_csvs(results_root, "summary.csv")
+    else:
+        client_df = _load_csvs(
+            results_root, "client_rounds.csv", indexed_sources["client_rounds"]
+        )
+        global_df = _load_csvs(
+            results_root, "global_rounds.csv", indexed_sources["global_rounds"]
+        )
+        summary_df = _load_csvs(
+            results_root, "summary.csv", indexed_sources["summary"]
+        )
 
     _coerce_numeric(client_df, ["selected", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
     _coerce_numeric(global_df, ["round", "accuracy", "loss", "total_carbon", "total_payment", "participation_gini", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])
@@ -182,7 +349,10 @@ def analyze(results_root, output_dir, analysis_group="", analysis_name="analysis
         selected = client_df[client_df["selected"] == 1].copy()
         selected.to_csv(os.path.join(figure_data_dir, "property_scatter_selected_clients.csv"), index=False)
         correlations = []
-        group_keys = ["source_result_id", "method", "mechanism", "dataset", "alpha", "beta", "gamma", "ablation"]
+        group_keys = [
+            "source_result_id", "run_id", "method", "mechanism", "dataset", "seed",
+            "config_hash", "alpha", "beta", "gamma", "ablation",
+        ]
         available_group_keys = [key for key in group_keys if key in selected]
         for group_values, group in selected.groupby(available_group_keys):
             if not isinstance(group_values, tuple):
@@ -258,8 +428,19 @@ def main():
     parser.add_argument("--output_dir", default="experiment_analysis")
     parser.add_argument("--analysis_group", default="")
     parser.add_argument("--analysis_name", default="analysis")
+    parser.add_argument(
+        "--require_complete",
+        action="store_true",
+        help="fail unless every manifest task has a completed indexed run and canonical files",
+    )
     args = parser.parse_args()
-    analyze(args.results_root, args.output_dir, args.analysis_group, args.analysis_name)
+    analyze(
+        args.results_root,
+        args.output_dir,
+        args.analysis_group,
+        args.analysis_name,
+        require_complete=args.require_complete,
+    )
 
 
 if __name__ == "__main__":
