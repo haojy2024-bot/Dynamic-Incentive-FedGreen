@@ -93,6 +93,7 @@ class Client(object):
         self.current_green_score = 0.0
         self.current_fairness_bonus = 0.0
         self.current_carbon = 0.0
+        self.current_carbon_coefficient = carbonIntensity
         self.total_payment = 0.0
         self.total_utility = 0.0
         if self.tune_locally:
@@ -195,9 +196,12 @@ class Client(object):
                     no_carbon_penalty=self.no_carbon_penalty,
                     fixed_model_size=self.fixed_model_size
                 )
+            carbon_coefficient = self.carbonIntensity
+            if self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}:
+                carbon_coefficient = self.current_carbon_coefficient
             return dynamic_training_strength(
                 data_value=self.data_value,
-                carbon_intensity=self.carbonIntensity,
+                carbon_intensity=carbon_coefficient,
                 private_cost=self.private_cost,
                 alpha=self.alpha,
                 beta=self.beta,

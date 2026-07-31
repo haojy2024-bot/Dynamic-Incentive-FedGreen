@@ -3,8 +3,9 @@
 This directory contains the experiment prototype for the paper mechanism
 Dynamic Incentive-FedGreen. It extends the original FedGreen/FjORD training
 loop with dynamic carbon intensity, client private cost, data value, green
-payment, individual rationality filtering, budget filtering, and fairness
-compensation.
+payment, individual rationality filtering, hard budget feasibility, a
+cardinality-constrained knapsack FPTAS, and availability-aware participation
+queues.
 
 ## Example Runs
 
@@ -67,6 +68,12 @@ python run_experiment.py emnist Incentive-FedGreen \
     --sampling_rate 0.1 \
     --incentive_alpha 1.0 \
     --incentive_beta 0.5 \
+    --selection_rule fptas \
+    --platform_value_max 100 \
+    --saturation_xi 10 \
+    --platform_carbon_weight 1.0 \
+    --lyapunov_nu 1.0 \
+    --fptas_epsilon 0.1 \
     --round_budget 100 \
     --results_root experiment_results
 ```
@@ -86,6 +93,9 @@ python run_experiment.py emnist Fair-Incentive-FedGreen \
     --incentive_alpha 1.0 \
     --incentive_beta 0.5 \
     --incentive_gamma 0.5 \
+    --selection_rule fptas \
+    --min_participation_rate 0.05 \
+    --fptas_epsilon 0.1 \
     --round_budget 100 \
     --results_root experiment_results
 ```
@@ -98,8 +108,40 @@ python run_experiment.py emnist Fair-Incentive-FedGreen \
 - `LowCarbon-First`: selects lower-carbon clients first.
 - `DataValue-First`: selects higher-value data clients first.
 - `CarbonAware-Selection`: uses green contribution ranking without payment.
-- `Incentive-FedGreen`: green payment, individual rationality, budget filtering.
-- `Fair-Incentive-FedGreen`: adds fairness compensation.
+- `Incentive-FedGreen`: payment-induced training response, individual
+  rationality filtering, drift-adjusted green value, and K-item knapsack FPTAS.
+- `Fair-Incentive-FedGreen`: additionally enables the payment fairness term and
+  availability-aware minimum-participation queue.
+
+## Dynamic Selection Pipeline
+
+For the two incentive mechanisms, the default `--selection_rule fptas` executes
+the paper-facing rule in this order:
+
+1. Compute the full-load physical carbon coefficient for every available
+   client and convert it to the common utility scale with
+   `--carbon_utility_scale`.
+2. Compute the conditional utility-maximizing training strength `p_i`, then
+   derive contribution, physical carbon, payment, and client utility.
+3. Compute the saturating-benefit marginal weight, linearized green net value,
+   budget shadow cost, and participation-queue compensation.
+4. Remove clients that violate individual rationality or the effective hard
+   budget, then solve the remaining K-item knapsack problem by value scaling.
+5. Train and aggregate the selected clients, update cumulative contribution,
+   the budget queue, and availability-aware participation queues.
+
+`--selection_rule rank` retains the previous normalized contribution/cost
+ranking as a low-complexity baseline. `--selection_rule probability` retains
+the randomized baseline. These rules do not inherit the FPTAS guarantee.
+
+For backward compatibility, the CLI name `--incentive_gamma` is retained; it
+implements the manuscript fairness-payment coefficient \(\phi\) in
+\(\phi/\sqrt{1+h_i(t)}\).
+
+Adaptive FPTAS precision is enabled by default. It chooses a per-round epsilon
+no larger than `--fptas_epsilon` so the multiplicative loss is also bounded by
+`--fptas_additive_tolerance`. Use `--fixed_fptas_epsilon` for a fixed-
+complexity finite-horizon experiment.
 
 ## Ablations
 
@@ -150,9 +192,15 @@ suffix is appended and older data is preserved.
 - `manifest.json`: batch-level datasets, mechanisms, seeds, arguments, and output paths.
 - `commands.txt`: exact `run_experiment.py` commands launched by the suite.
 - `index.csv`: one row per completed run with paths to its artifacts.
-- `metrics.csv` / `global_rounds.csv`: round-level accuracy, carbon, payment, welfare, fairness.
-- `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`, `c_i`, `p_i`, payment, utility, carbon.
-- `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment, welfare, participation Gini.
+- `metrics.csv` / `global_rounds.csv`: round-level accuracy, physical carbon,
+  carbon cost, exact marginal model benefit, payment, platform utility, FPTAS
+  objective, and virtual queues.
+- `client_rounds.csv`: client-level availability, selection, `d_i`, `g_i`,
+  `c_i`, `p_i`, payment, utility, physical carbon, linearized value, drift
+  value, participation queue, and availability-conditioned selection rate.
+- `summary.csv`: final accuracy, total carbon, carbon per accuracy, payment,
+  welfare, participation Gini, minimum availability-conditioned selection rate,
+  and final queue states.
 - `config.json`: arguments and incentive configuration for the run.
 - `metrics.json`: APDP-style reproducible data package for the run.
 - `tensorboard/`: TensorBoard event logs for that run.

@@ -110,6 +110,22 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, extra_args)
         args.availability_mode,
         "--selection_rule",
         args.selection_rule,
+        "--platform_value_max",
+        str(args.platform_value_max),
+        "--saturation_xi",
+        str(args.saturation_xi),
+        "--platform_carbon_weight",
+        str(args.platform_carbon_weight),
+        "--lyapunov_nu",
+        str(args.lyapunov_nu),
+        "--min_participation_rate",
+        str(args.min_participation_rate),
+        "--fptas_epsilon",
+        str(args.fptas_epsilon),
+        "--fptas_additive_tolerance",
+        str(args.fptas_additive_tolerance),
+        "--carbon_utility_scale",
+        str(args.carbon_utility_scale),
         "--max_clients",
         str(args.max_clients),
         "--results_root",
@@ -205,7 +221,15 @@ def parse_args():
     parser.add_argument("--carbon_mode", default="periodic")
     parser.add_argument("--cost_mode", default="grouped")
     parser.add_argument("--availability_mode", default="grouped")
-    parser.add_argument("--selection_rule", default="rank")
+    parser.add_argument("--selection_rule", default="fptas")
+    parser.add_argument("--platform_value_max", type=float, default=100.0)
+    parser.add_argument("--saturation_xi", type=float, default=10.0)
+    parser.add_argument("--platform_carbon_weight", type=float, default=1.0)
+    parser.add_argument("--lyapunov_nu", type=float, default=1.0)
+    parser.add_argument("--min_participation_rate", type=float, default=0.05)
+    parser.add_argument("--fptas_epsilon", type=float, default=0.1)
+    parser.add_argument("--fptas_additive_tolerance", type=float, default=10.0)
+    parser.add_argument("--carbon_utility_scale", type=float, default=0.01)
     parser.add_argument("--max_clients", type=int, default=200)
     parser.add_argument("--target_accuracy", type=float, default=0.0)
     parser.add_argument("--results_root", default="experiment_results")

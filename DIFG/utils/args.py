@@ -260,9 +260,68 @@ def parse_args(args_list=None):
     )
     parser.add_argument(
         "--selection_rule",
-        help="client selection rule: rank or probability",
+        help="client selection rule: fptas (paper mechanism), rank, or probability",
         type=str,
-        default="rank"
+        default="fptas"
+    )
+    parser.add_argument(
+        "--platform_value_max",
+        help="saturating platform benefit upper bound V_max",
+        type=float,
+        default=100.0
+    )
+    parser.add_argument(
+        "--saturation_xi",
+        help="saturating platform benefit parameter xi",
+        type=float,
+        default=10.0
+    )
+    parser.add_argument(
+        "--platform_carbon_weight",
+        help="platform carbon penalty weight mu; must exceed incentive_beta",
+        type=float,
+        default=1.0
+    )
+    parser.add_argument(
+        "--lyapunov_nu",
+        help="drift-plus-penalty utility weight nu",
+        type=float,
+        default=1.0
+    )
+    parser.add_argument(
+        "--average_budget",
+        help="per-round virtual-queue budget target; non-positive derives it from total_budget/n_rounds",
+        type=float,
+        default=-1.0
+    )
+    parser.add_argument(
+        "--min_participation_rate",
+        help="minimum selection rate conditional on client availability",
+        type=float,
+        default=0.05
+    )
+    parser.add_argument(
+        "--fptas_epsilon",
+        help="maximum multiplicative approximation error for K-item knapsack",
+        type=float,
+        default=0.1
+    )
+    parser.add_argument(
+        "--fptas_additive_tolerance",
+        help="uniform additive solver-error target used by adaptive FPTAS",
+        type=float,
+        default=10.0
+    )
+    parser.add_argument(
+        "--fixed_fptas_epsilon",
+        help="disable adaptive epsilon and use fptas_epsilon in every round",
+        action="store_true"
+    )
+    parser.add_argument(
+        "--carbon_utility_scale",
+        help="scale physical carbon records to the utility units used by beta and mu",
+        type=float,
+        default=0.01
     )
     parser.add_argument(
         "--ablation",

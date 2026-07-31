@@ -1,4 +1,7 @@
-import cvxpy as cp
+try:
+    import cvxpy as cp
+except ImportError:
+    cp = None
 import networkx as nx
 import numpy as np
 
@@ -15,6 +18,9 @@ def compute_mixing_matrix(adjacency_matrix):
     :param adjacency_matrix: np.array()
     :return: optimal mixing matrix as np.array()
     """
+    if cp is None:
+        raise ImportError("cvxpy is required only for decentralized FMMC aggregation")
+
     network_mask = 1 - adjacency_matrix
     N = adjacency_matrix.shape[0]
 

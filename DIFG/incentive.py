@@ -38,7 +38,7 @@ class IncentiveConfig:
     carbon_mode: str = "periodic"
     cost_mode: str = "grouped"
     availability_mode: str = "grouped"
-    selection_rule: str = "rank"
+    selection_rule: str = "fptas"
     ablation: str = "none"
     model_size: float = 8.0
     upload_rate: float = 41.0
@@ -49,6 +49,60 @@ class IncentiveConfig:
     frequency: float = 2000.0
     number_samples: int = 6000
     workload: float = 2.0
+    total_rounds: int = 1
+    platform_value_max: float = 100.0
+    saturation_xi: float = 10.0
+    platform_carbon_weight: float = 1.0
+    lyapunov_nu: float = 1.0
+    average_budget: float = -1.0
+    min_participation_rate: float = 0.05
+    fptas_epsilon: float = 0.1
+    fptas_additive_tolerance: float = 10.0
+    adaptive_fptas: bool = True
+    carbon_utility_scale: float = 0.01
+
+    def __post_init__(self):
+        if self.total_rounds < 1:
+            raise ValueError("total_rounds must be at least 1")
+        if self.saturation_xi <= 0 or self.platform_value_max <= 0:
+            raise ValueError("platform benefit parameters must be positive")
+        if self.platform_carbon_weight <= 0 or self.lyapunov_nu <= 0:
+            raise ValueError("platform weights must be positive")
+        if not 0 < self.fptas_epsilon < 1:
+            raise ValueError("fptas_epsilon must lie in (0, 1)")
+        if self.fptas_additive_tolerance <= 0:
+            raise ValueError("fptas_additive_tolerance must be positive")
+        if not 0 <= self.min_participation_rate <= 1:
+            raise ValueError("min_participation_rate must lie in [0, 1]")
+        if self.carbon_utility_scale <= 0:
+            raise ValueError("carbon_utility_scale must be positive")
+        if (
+                self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+                and not self.no_carbon_penalty
+                and not 0 <= self.beta < self.platform_carbon_weight
+        ):
+            raise ValueError("incentive_beta must satisfy 0 <= beta < platform_carbon_weight")
+
+    @property
+    def uses_fptas(self):
+        return (
+            self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+            and self.selection_rule == "fptas"
+        )
+
+    @property
+    def fairness_queue_enabled(self):
+        return (
+            self.mechanism == "Fair-Incentive-FedGreen"
+            and not self.no_fairness
+            and self.min_participation_rate > 0
+        )
+
+    @property
+    def average_budget_target(self):
+        if self.average_budget > 0:
+            return min(self.average_budget, self.round_budget)
+        return min(self.round_budget, self.total_budget / self.total_rounds)
 
     @property
     def no_carbon_penalty(self):
@@ -91,7 +145,11 @@ def dynamic_training_strength(
         no_carbon_penalty=False,
         fixed_model_size=False
 ):
-    """Compute p_i(t)=clip(alpha*d_i(t)/(2*(beta*g_i(t)+c_i)))."""
+    """Compute the conditional utility-maximizing training strength.
+
+    ``carbon_intensity`` is the round-specific carbon coefficient on ``p_i^2``
+    after conversion to the common utility scale used by beta and private_cost.
+    """
     if fixed_model_size:
         return p_max
 
@@ -123,11 +181,12 @@ def update_dynamic_carbon(base_carbon_intensity, round_idx, client_id, mode="per
 
 
 def green_payment(data_value, p_i, carbon_intensity, private_cost, selected_count, config):
+    """Return T_i(t) for a candidate response on the common utility scale."""
     reward_data = 0.0 if config.no_data_reward else config.alpha * data_value * p_i
-    carbon_penalty = 0.0 if config.no_carbon_penalty else config.beta * carbon_intensity * (p_i ** 2)
+    carbon_penalty = 0.0 if config.no_carbon_penalty else config.beta * carbon_intensity
     fairness = 0.0
     if config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness:
-        fairness = config.gamma / (1.0 + selected_count)
+        fairness = config.gamma / math.sqrt(1.0 + selected_count)
     return max(0.0, config.payment_base + reward_data - carbon_penalty + fairness)
 
 
@@ -158,6 +217,158 @@ def green_scores(records, epsilon=1e-8, fairness_enabled=False):
             score += record.get("fairness_bonus", 0.0)
         scores.append(float(score))
     return scores
+
+
+def saturating_benefit(cumulative_contribution, value_max, saturation_xi):
+    cumulative_contribution = max(float(cumulative_contribution), 0.0)
+    return float(value_max) * cumulative_contribution / (cumulative_contribution + float(saturation_xi))
+
+
+def marginal_benefit_weight(cumulative_contribution, value_max, saturation_xi):
+    denominator = max(float(cumulative_contribution), 0.0) + float(saturation_xi)
+    return float(value_max) * float(saturation_xi) / (denominator ** 2)
+
+
+def exact_round_model_benefit(cumulative_contribution, round_contribution, value_max, saturation_xi):
+    before = saturating_benefit(cumulative_contribution, value_max, saturation_xi)
+    after = saturating_benefit(
+        float(cumulative_contribution) + max(float(round_contribution), 0.0),
+        value_max,
+        saturation_xi,
+    )
+    return after - before
+
+
+def linearized_green_value(contribution, carbon_cost, payment, omega, carbon_weight):
+    return (
+        float(omega) * float(contribution)
+        - float(carbon_weight) * float(carbon_cost)
+        - float(payment)
+    )
+
+
+def drift_plus_penalty_value(
+        linearized_value,
+        payment,
+        budget_queue,
+        participation_queue,
+        lyapunov_nu,
+):
+    return (
+        float(lyapunov_nu) * float(linearized_value)
+        - float(budget_queue) * float(payment)
+        + float(participation_queue)
+    )
+
+
+def update_budget_queue(queue, round_payment, average_budget):
+    return max(0.0, float(queue) + float(round_payment) - float(average_budget))
+
+
+def update_participation_queue(queue, min_rate, available, selected):
+    arrival = float(min_rate) * int(bool(available))
+    service = int(bool(selected))
+    return max(0.0, float(queue) + arrival - service)
+
+
+def adaptive_fptas_epsilon(max_epsilon, additive_tolerance, max_items, max_value):
+    max_epsilon = float(max_epsilon)
+    if max_items <= 0 or max_value <= 0:
+        return max_epsilon
+    epsilon = min(max_epsilon, float(additive_tolerance) / (int(max_items) * float(max_value)))
+    return max(epsilon, 1e-12)
+
+
+def _prune_knapsack_states(states, epsilon=1e-12):
+    """Remove states dominated by a higher-value state with no larger cost."""
+    pruned = {}
+    best_cost = math.inf
+    for value in sorted(states, reverse=True):
+        cost, selected = states[value]
+        if cost < best_cost - epsilon:
+            pruned[value] = (cost, selected)
+            best_cost = cost
+    return pruned
+
+
+def cardinality_knapsack_fptas(
+        records,
+        budget,
+        max_items,
+        epsilon,
+        value_key="drift_value_positive",
+        cost_key="payment",
+):
+    """Solve the non-negative K-item knapsack surrogate by value scaling.
+
+    Returns the selected records and diagnostics for the realized surrogate
+    objective. Candidate order is deterministic, which keeps experiments
+    reproducible when several scaled states have the same value.
+    """
+    budget = max(float(budget), 0.0)
+    max_items = max(int(max_items), 0)
+    epsilon = float(epsilon)
+    if not 0 < epsilon < 1:
+        raise ValueError("epsilon must lie in (0, 1)")
+
+    feasible = [
+        record for record in records
+        if 0.0 <= float(record.get(cost_key, 0.0)) <= budget
+        and float(record.get(value_key, 0.0)) > 0.0
+    ]
+    feasible.sort(key=lambda record: record.get("client_id", 0))
+    if not feasible or max_items == 0:
+        return [], {
+            "candidate_count": len(feasible),
+            "epsilon": epsilon,
+            "kappa": 0.0,
+            "objective": 0.0,
+            "scaled_objective": 0,
+        }
+
+    max_items = min(max_items, len(feasible))
+    max_value = max(float(record[value_key]) for record in feasible)
+    kappa = epsilon * max_value / len(feasible)
+    scaled_values = [int(math.floor(float(record[value_key]) / kappa)) for record in feasible]
+
+    states = [dict() for _ in range(max_items + 1)]
+    states[0][0] = (0.0, ())
+    for item_idx, (record, scaled_value) in enumerate(zip(feasible, scaled_values)):
+        item_cost = float(record[cost_key])
+        upper_k = min(max_items, item_idx + 1)
+        for selected_count in range(upper_k, 0, -1):
+            previous_states = list(states[selected_count - 1].items())
+            current_states = dict(states[selected_count])
+            for value, (cost, selected_indices) in previous_states:
+                new_cost = cost + item_cost
+                if new_cost > budget + 1e-12:
+                    continue
+                new_value = value + scaled_value
+                incumbent = current_states.get(new_value)
+                if incumbent is None or new_cost < incumbent[0] - 1e-12:
+                    current_states[new_value] = (new_cost, selected_indices + (item_idx,))
+            states[selected_count] = _prune_knapsack_states(current_states)
+
+    best_value = 0
+    best_cost = 0.0
+    best_indices = ()
+    for selected_count in range(max_items + 1):
+        for value, (cost, selected_indices) in states[selected_count].items():
+            if value > best_value or (value == best_value and cost < best_cost):
+                best_value = value
+                best_cost = cost
+                best_indices = selected_indices
+
+    selected = [feasible[idx] for idx in best_indices]
+    objective = sum(float(record[value_key]) for record in selected)
+    return selected, {
+        "candidate_count": len(feasible),
+        "epsilon": epsilon,
+        "kappa": kappa,
+        "objective": objective,
+        "scaled_objective": best_value,
+        "payment": best_cost,
+    }
 
 
 def participation_gini(counts):

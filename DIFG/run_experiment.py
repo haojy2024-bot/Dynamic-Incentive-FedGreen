@@ -22,7 +22,17 @@ from utils.utils import *
 from utils.constants import *
 from utils.args import *
 
-from tensorboardX import SummaryWriter
+try:
+    from tensorboardX import SummaryWriter
+except ImportError:
+    class SummaryWriter:
+        """CSV/JSON experiments remain runnable when TensorBoard is optional."""
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def add_scalar(self, *args, **kwargs):
+            pass
 
 
 def init_clients(args_, root_path, logs_root):
@@ -155,6 +165,17 @@ def build_incentive_config(args_):
         model_size=args_.model_size,
         upload_rate=args_.upload_rate,
         download_rate=args_.download_rate,
+        total_rounds=args_.n_rounds,
+        platform_value_max=args_.platform_value_max,
+        saturation_xi=args_.saturation_xi,
+        platform_carbon_weight=args_.platform_carbon_weight,
+        lyapunov_nu=args_.lyapunov_nu,
+        average_budget=args_.average_budget,
+        min_participation_rate=args_.min_participation_rate,
+        fptas_epsilon=args_.fptas_epsilon,
+        fptas_additive_tolerance=args_.fptas_additive_tolerance,
+        adaptive_fptas=not args_.fixed_fptas_epsilon,
+        carbon_utility_scale=args_.carbon_utility_scale,
     )
 
 
@@ -351,6 +372,16 @@ def _experiment_metadata(args_, config, result_id="", result_dir=""):
         "cost_mode": config.cost_mode,
         "availability_mode": config.availability_mode,
         "selection_rule": config.selection_rule,
+        "platform_value_max": config.platform_value_max,
+        "saturation_xi": config.saturation_xi,
+        "platform_carbon_weight": config.platform_carbon_weight,
+        "lyapunov_nu": config.lyapunov_nu,
+        "average_budget": config.average_budget_target,
+        "min_participation_rate": config.min_participation_rate,
+        "fptas_epsilon": config.fptas_epsilon,
+        "fptas_additive_tolerance": config.fptas_additive_tolerance,
+        "adaptive_fptas": int(config.adaptive_fptas),
+        "carbon_utility_scale": config.carbon_utility_scale,
     }
 
 
@@ -378,6 +409,17 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
     min_group_participation = min(
         [min(values) for values in group_counts.values() if values] or [0]
     )
+    availability_by_client = {}
+    selection_by_client = {}
+    for row in client_rows:
+        client_id = row.get("client_id")
+        availability_by_client[client_id] = availability_by_client.get(client_id, 0) + int(row.get("available", 0))
+        selection_by_client[client_id] = selection_by_client.get(client_id, 0) + int(row.get("selected", 0))
+    availability_conditioned_rates = [
+        selection_by_client.get(client_id, 0) / available
+        for client_id, available in availability_by_client.items()
+        if available > 0
+    ]
     result_id = final.get("result_id", "")
     result_dir = final.get("result_dir", "")
     summary = _experiment_metadata(args_, config, result_id=result_id, result_dir=result_dir)
@@ -392,6 +434,9 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "social_welfare": sum(row.get("social_welfare", 0.0) for row in global_rows),
         "participation_gini": participation_gini(selected_counts),
         "min_group_participation": min_group_participation,
+        "min_availability_conditioned_rate": min(availability_conditioned_rates or [0.0]),
+        "final_budget_queue": final.get("budget_queue", 0.0),
+        "final_mean_participation_queue": final.get("mean_participation_queue", 0.0),
         "target_accuracy": args_.target_accuracy,
         "target_round": target_round,
         "target_carbon": target_carbon,
@@ -528,24 +573,31 @@ def run_experiment(args_):
     metadata_fields = [
         "experiment_group", "result_id", "result_dir", "method", "mechanism", "dataset", "seed", "alpha", "beta", "gamma", "round_budget",
         "total_budget", "sampling_rate", "ablation", "carbon_mode", "cost_mode",
-        "availability_mode", "selection_rule"
+        "availability_mode", "selection_rule", "platform_value_max", "saturation_xi",
+        "platform_carbon_weight", "lyapunov_nu", "average_budget", "min_participation_rate",
+        "fptas_epsilon", "fptas_additive_tolerance", "adaptive_fptas", "carbon_utility_scale"
     ]
     global_fields = [
         "round", *metadata_fields, "accuracy", "loss",
         "train_accuracy", "train_loss", "test_accuracy", "test_loss", "total_carbon",
-        "computation_carbon", "communication_carbon", "total_payment", "platform_utility",
-        "social_welfare", "budget_used", "participation_gini", "selected_clients"
+        "computation_carbon", "communication_carbon", "carbon_cost", "model_benefit",
+        "round_contribution", "cumulative_contribution", "total_payment", "platform_utility",
+        "social_welfare", "budget_used", "participation_gini", "budget_queue",
+        "mean_participation_queue", "round_fptas_epsilon", "selection_objective",
+        "selection_candidates", "selected_clients"
     ]
     client_fields = [
         "round", *metadata_fields, "client_id", "selected", "available",
         "group", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon",
-        "communication_carbon", "computation_carbon", "green_score", "fairness_bonus",
-        "selected_count"
+        "communication_carbon", "computation_carbon", "carbon_cost", "green_score",
+        "fairness_bonus", "marginal_weight", "linearized_value", "drift_value",
+        "participation_queue", "availability_conditioned_rate", "selected_count"
     ]
     summary_fields = [
         *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
         "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
         "social_welfare", "participation_gini", "min_group_participation",
+        "min_availability_conditioned_rate", "final_budget_queue", "final_mean_participation_queue",
         "target_accuracy", "target_round", "target_carbon"
     ]
     summary = _summarize_run(args_, incentive_config, global_rows, client_rows, clients)
