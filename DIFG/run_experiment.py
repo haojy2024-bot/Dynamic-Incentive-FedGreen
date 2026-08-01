@@ -302,7 +302,34 @@ def _class_distribution(labels):
     }
 
 
-def _build_data_artifacts(args_, config, clients, test_clients, data_dir):
+def _resolve_evaluation_protocol(clients, test_clients):
+    if test_clients:
+        empty_test_clients = [
+            client.clientID for client in test_clients if client.n_test_samples <= 0
+        ]
+        if empty_test_clients:
+            raise ValueError(
+                "independent test clients must all contain test samples; "
+                f"empty client ids: {empty_test_clients[:10]}"
+            )
+        return "independent_test_clients"
+
+    if not clients:
+        raise ValueError("evaluation requires at least one training or test client")
+
+    empty_holdouts = [client.clientID for client in clients if client.n_test_samples <= 0]
+    if empty_holdouts:
+        raise ValueError(
+            "no independent test clients were found and every training client must "
+            "contain a non-empty local holdout test split; "
+            f"empty client ids: {empty_holdouts[:10]}"
+        )
+    return "train_client_holdout"
+
+
+def _build_data_artifacts(
+        args_, config, clients, test_clients, data_dir, evaluation_protocol
+):
     partition_rows = []
     for client in clients:
         train_dataset = client.train_iterator.dataset
@@ -343,6 +370,25 @@ def _build_data_artifacts(args_, config, clients, test_clients, data_dir):
         "test_root": os.path.abspath(os.path.join(data_dir, "test")),
         "train_client_count": len(clients),
         "test_client_count": len(test_clients),
+        "evaluation_protocol": evaluation_protocol,
+        "evaluation_client_count": (
+            len(test_clients)
+            if evaluation_protocol == "independent_test_clients"
+            else len(clients)
+        ),
+        "evaluation_sample_count": sum(
+            client.n_test_samples
+            for client in (
+                test_clients
+                if evaluation_protocol == "independent_test_clients"
+                else clients
+            )
+        ),
+        "evaluation_metric_semantics": (
+            "accuracy and loss are evaluated on independent test clients"
+            if evaluation_protocol == "independent_test_clients"
+            else "accuracy and loss are evaluated on each training client's local holdout test split"
+        ),
         "partition_fingerprint_sha256": hashlib.sha256(
             canonical_rows.encode("utf-8")
         ).hexdigest(),
@@ -476,6 +522,7 @@ def _experiment_metadata(
         "method": args_.method,
         "mechanism": config.mechanism,
         "dataset": args_.experiment,
+        "evaluation_protocol": getattr(args_, "evaluation_protocol", ""),
         "seed": args_.seed,
         "alpha": config.alpha,
         "beta": config.beta,
@@ -585,7 +632,7 @@ def _result_fieldnames():
     metadata_fields = [
         "schema_version", "experiment_group", "suite_task_id", "run_id", "result_id",
         "run_key", "config_hash", "result_dir", "method", "mechanism", "dataset",
-        "seed", "alpha", "beta", "gamma", "round_budget", "total_budget",
+        "evaluation_protocol", "seed", "alpha", "beta", "gamma", "round_budget", "total_budget",
         "sampling_rate", "ablation", "carbon_mode", "cost_mode", "availability_mode",
         "selection_rule", "platform_value_max", "saturation_xi", "platform_carbon_weight",
         "lyapunov_nu", "average_budget", "min_participation_rate", "fptas_epsilon",
@@ -665,8 +712,10 @@ def _run_experiment_body(
         root_path=os.path.join(data_dir, "test"),
         logs_root=os.path.join(logs_root, "test"),
     )
+    evaluation_protocol = _resolve_evaluation_protocol(clients, test_clients)
+    args_.evaluation_protocol = evaluation_protocol
     data_manifest, partition_rows = _build_data_artifacts(
-        args_, incentive_config, clients, test_clients, data_dir
+        args_, incentive_config, clients, test_clients, data_dir, evaluation_protocol
     )
     write_data_artifacts(result_dir, data_manifest, partition_rows)
 

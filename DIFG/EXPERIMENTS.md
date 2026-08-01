@@ -138,6 +138,7 @@ python .\run_incentive_benchmark_suite.py `
 2. 每个运行目录均包含三张规范 CSV、配置、环境、状态和哈希清单。
 3. 严格分析生成 `completeness_report.csv`，且没有缺失或重复任务。
 4. `global_rounds.csv` 和 `client_rounds.csv` 的轮数、客户端数和选择记录可相互核对。
+5. `data_artifacts/dataset_manifest.json`、`global_rounds.csv` 和 `summary.csv` 中的 `evaluation_protocol` 一致。若存在独立测试客户端，协议为 `independent_test_clients`；否则仅当所有训练客户端都包含非空本地留出测试集时，协议为 `train_client_holdout`。两种测试来源均不可用时，程序必须在训练前失败。
 
 S0 结果不得进入论文表格或图形。
 
@@ -636,6 +637,10 @@ foreach ($mode in $modes) {
 固定目标准确率比较时，报告目标达成率、`target_round` 和 `target_carbon`。未达到目标的方法应标记为“未达到”，不得把空值替换为零，也不得只在达到目标的方法之间计算均值。
 
 `carbon_per_accuracy` 仅作为辅助描述指标。它不等于固定精度下的碳效率，也不能替代 `target_carbon`。
+
+`final_accuracy`、逐轮 `accuracy/test_accuracy` 和对应损失必须按结果包记录的 `evaluation_protocol` 解释。`independent_test_clients` 表示在独立测试客户端上评估；`train_client_holdout` 表示在训练客户端各自的本地留出测试集上加权评估。不同评估协议的结果不得直接合并或比较。
+
+包含 `evaluation_protocol` 的新结果包使用模式版本 2.2；分析脚本仍兼容既有的 2.1 结果包，但 2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
 
 ### 13.2 激励、福利与公平指标
 

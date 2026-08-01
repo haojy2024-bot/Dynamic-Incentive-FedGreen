@@ -42,6 +42,8 @@ python -m pytest tests -q -p no:cacheprovider --basetemp /tmp/dicfl_pytest
 
 正式实验要求 `cuda=True`。如果 `torch.cuda.is_available()` 返回 `False`，不要把该机器上的结果并入正式 CUDA 结果表。
 
+每次运行会在训练前自动确定测试协议：存在独立测试客户端时使用 `independent_test_clients`；否则仅在所有训练客户端都包含非空本地留出测试集时使用 `train_client_holdout`。若两种测试来源均不可用，运行会直接失败。下载结果后应核对 `data_artifacts/dataset_manifest.json`、`global_rounds.csv` 和 `summary.csv` 中的 `evaluation_protocol`，不同协议的结果不得直接合并。
+
 ## 2. 数据任务检查
 
 ```bash

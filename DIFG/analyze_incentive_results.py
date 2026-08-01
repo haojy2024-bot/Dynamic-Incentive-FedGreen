@@ -13,7 +13,12 @@ import os
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from experiment_artifacts import SCHEMA_VERSION, file_sha256, fs_path
+from experiment_artifacts import (
+    SCHEMA_VERSION,
+    SUPPORTED_SCHEMA_VERSIONS,
+    file_sha256,
+    fs_path,
+)
 
 
 def _safe_path_token(value):
@@ -125,8 +130,11 @@ def _indexed_run_sources(results_root):
         status_value = "missing"
         resolved_paths = {}
         if index_row is not None:
-            if str(index_row.get("schema_version", "")) != SCHEMA_VERSION:
-                task_issues.append("index schema_version does not match the current schema")
+            index_schema = str(index_row.get("schema_version", ""))
+            if index_schema not in SUPPORTED_SCHEMA_VERSIONS:
+                task_issues.append("index schema_version is not supported")
+            elif manifest_schema and index_schema != manifest_schema:
+                task_issues.append("index and manifest schema_version values do not match")
             if index_row.get("status") != "completed":
                 task_issues.append(f"index status is {index_row.get('status', 'missing')}")
             status_path = _resolve_artifact_path(results_root, index_row.get("run_status_json", ""))
@@ -148,8 +156,8 @@ def _indexed_run_sources(results_root):
                 elif column == "artifact_manifest_csv":
                     task_issues.extend(_integrity_issues(artifact_path))
 
-        if manifest_schema != SCHEMA_VERSION:
-            task_issues.append("manifest schema_version does not match the current schema")
+        if manifest_schema not in SUPPORTED_SCHEMA_VERSIONS:
+            task_issues.append("manifest schema_version is not supported")
 
         validation_status = "complete" if not task_issues else "incomplete"
         report.append({
