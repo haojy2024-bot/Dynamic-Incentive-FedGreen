@@ -224,6 +224,25 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 该命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。
 
+在 tmux 中不要直接粘贴很长的多行命令，也不要粘贴 Markdown 代码块标记 ```bash 和 ```。推荐直接运行仓库内置脚本：
+
+```bash
+cd "$PROJECT_DIR"
+bash scripts/autodl_s2_main_core.sh
+```
+
+若需要后台运行：
+
+```bash
+cd "$PROJECT_DIR"
+mkdir -p server_logs
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_v1.log 2>&1 &
+echo $! > server_logs/s2_main_core_v1.pid
+tail -f server_logs/s2_main_core_v1.log
+```
+
+脚本内容等价于以下完整命令：
+
 ```bash
 cd "$PROJECT_DIR"
 python ./run_incentive_benchmark_suite.py \
@@ -601,59 +620,7 @@ AutoDL 断开网页终端后，前台进程可能中断。正式长实验建议�
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-nohup python ./run_incentive_benchmark_suite.py \
-    --datasets "emnist,cifar10" \
-    --seeds "1234,2024,3407,45231,9876" \
-    --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
-    --n_rounds 100 \
-    --n_learners 1 \
-    --bz 64 \
-    --lr 0.05 \
-    --lr_scheduler multi_step \
-    --log_freq 1 \
-    --device cuda \
-    --optimizer sgd \
-    --sampling_rate 0.1 \
-    --incentive_alpha 1.0 \
-    --incentive_beta 0.5 \
-    --incentive_gamma 0.5 \
-    --round_budget 100 \
-    --total_budget 10000 \
-    --carbon_mode periodic \
-    --cost_mode uniform \
-    --availability_mode uniform \
-    --selection_rule fptas \
-    --platform_value_max 100 \
-    --saturation_xi 10 \
-    --platform_carbon_weight 1.0 \
-    --lyapunov_nu 1.0 \
-    --min_participation_rate 0.05 \
-    --fptas_epsilon 0.1 \
-    --fptas_additive_tolerance 10 \
-    --carbon_utility_scale 0.01 \
-    --oort_exploration_rate 0.2 \
-    --oort_system_penalty 2.0 \
-    --oort_preferred_duration -1 \
-    --oort_pacer_step 0.1 \
-    --oort_pacer_window 5 \
-    --oort_duration_ema 0.5 \
-    --cafe_utility_weight 1.0 \
-    --cafe_carbon_budget_ratio 0.7 \
-    --cafe_initial_queue 0.1 \
-    --max_clients 200 \
-    --results_root experiment_results \
-    --experiment_name s2_main_core_v1 \
-    --skip_analysis \
-    -- \
-    --local_steps 1 \
-    --p_min 0.2 \
-    --p_max 1.0 \
-    --payment_base 0 \
-    --average_budget 100 \
-    --model_size 8 \
-    --upload_rate 41 \
-    --download_rate 10 \
-    > server_logs/s2_main_core_v1.log 2>&1 &
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_v1.log 2>&1 &
 echo $! > server_logs/s2_main_core_v1.pid
 tail -f server_logs/s2_main_core_v1.log
 ```
