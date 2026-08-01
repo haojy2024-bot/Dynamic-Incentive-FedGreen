@@ -25,3 +25,4 @@ events.out.tfevents.*
 *.log
 *.md
 !DIFG/EXPERIMENTS.md
+!DIFG/EXPERIMENTS_AUTODL.md

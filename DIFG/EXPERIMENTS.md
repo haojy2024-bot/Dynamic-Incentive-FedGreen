@@ -2,6 +2,8 @@
 
 本手册用于将论文当前版本中的系统模型、动态绿色支付、客户端最优训练强度响应、动态客户端选择以及长期预算与参与公平机制，转化为可复现、可检验的实验流程。论文依据为 [9.docx](../写作/9.docx) 以及 [4.4_动态客户端选择规则.md](../写作/4.4_动态客户端选择规则.md)。所有正式实验均从 `DIFG` 目录启动：
 
+若实验在 AutoDL 或其他 Linux 远程服务器上运行，直接使用 [EXPERIMENTS_AUTODL.md](EXPERIMENTS_AUTODL.md) 中的 Bash 命令；本手册中的 PowerShell 命令仅作为 Windows 本地参考。
+
 ```powershell
 Set-Location C:\Users\Hao\Documents\Codex\Dynamic-Incentive-FedGreen\DIFG
 ```
