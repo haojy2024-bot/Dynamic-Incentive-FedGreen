@@ -59,6 +59,27 @@ def _resolve_artifact_path(results_root, value):
     return os.path.abspath(value if os.path.isabs(value) else os.path.join(results_root, value))
 
 
+def _resolve_index_artifact_path(results_root, index_row, column):
+    """Resolve stored paths, rebasing downloaded Linux packages without mutating them."""
+    stored_value = index_row.get(column, "")
+    resolved = _resolve_artifact_path(results_root, stored_value)
+    if resolved and os.path.isfile(fs_path(resolved)):
+        return resolved
+    run_key = str(index_row.get("run_key", "")).replace("\\", "/").strip("/")
+    filename = str(stored_value).replace("\\", "/").rsplit("/", 1)[-1]
+    if not run_key or not filename or filename in {".", ".."}:
+        return resolved
+    root = os.path.abspath(results_root)
+    fallback = os.path.abspath(os.path.join(root, *run_key.split("/"), filename))
+    try:
+        inside_package = os.path.commonpath([root, fallback]) == root
+    except ValueError:
+        inside_package = False
+    if not inside_package:
+        raise RuntimeError(f"rebased artifact path escapes the result package: {column}")
+    return fallback
+
+
 def _integrity_issues(artifact_manifest_path):
     issues = []
     result_dir = os.path.dirname(artifact_manifest_path)
@@ -137,7 +158,7 @@ def _indexed_run_sources(results_root):
                 task_issues.append("index and manifest schema_version values do not match")
             if index_row.get("status") != "completed":
                 task_issues.append(f"index status is {index_row.get('status', 'missing')}")
-            status_path = _resolve_artifact_path(results_root, index_row.get("run_status_json", ""))
+            status_path = _resolve_index_artifact_path(results_root, index_row, "run_status_json")
             if not os.path.isfile(fs_path(status_path)):
                 task_issues.append("run_status.json is missing")
             else:
@@ -145,12 +166,12 @@ def _indexed_run_sources(results_root):
                 if status_value != "completed":
                     task_issues.append(f"run status is {status_value}")
             for table, column in source_columns.items():
-                artifact_path = _resolve_artifact_path(results_root, index_row.get(column, ""))
+                artifact_path = _resolve_index_artifact_path(results_root, index_row, column)
                 resolved_paths[table] = artifact_path
                 if not os.path.isfile(fs_path(artifact_path)):
                     task_issues.append(f"{column} is missing")
             for column in ("run_config_json", "artifact_manifest_csv"):
-                artifact_path = _resolve_artifact_path(results_root, index_row.get(column, ""))
+                artifact_path = _resolve_index_artifact_path(results_root, index_row, column)
                 if not os.path.isfile(fs_path(artifact_path)):
                     task_issues.append(f"{column} is missing")
                 elif column == "artifact_manifest_csv":
@@ -339,6 +360,16 @@ def analyze(
         )
         summary_df = _load_csvs(
             results_root, "summary.csv", indexed_sources["summary"]
+        )
+
+    observed_schemas = set()
+    for frame in (client_df, global_df, summary_df):
+        if "schema_version" in frame:
+            observed_schemas.update(str(value) for value in frame["schema_version"].dropna().unique())
+    if len(observed_schemas) > 1:
+        raise RuntimeError(
+            "Result schemas must not be merged in one analysis: "
+            + ", ".join(sorted(observed_schemas))
         )
 
     _coerce_numeric(client_df, ["selected", "d_i", "g_i", "c_i", "p_i", "payment", "utility", "carbon", "alpha", "beta", "gamma", "round_budget", "sampling_rate"])

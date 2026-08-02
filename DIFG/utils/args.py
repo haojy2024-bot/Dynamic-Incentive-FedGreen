@@ -130,6 +130,12 @@ def parse_args(args_list=None):
         default="constant"
     )
     parser.add_argument(
+        "--lr_schedule_clock",
+        choices=("global_round", "local_update"),
+        default="local_update",
+        help="advance the learning-rate schedule by server round or by local update",
+    )
+    parser.add_argument(
         "--mu",
         help='proximal / penalty term weight, used when --optimizer=`prox_sgd` also used with L2SGD; default is `0.`',
         type=float,
@@ -260,9 +266,21 @@ def parse_args(args_list=None):
     )
     parser.add_argument(
         "--selection_rule",
-        help="client selection rule: fptas (paper mechanism), rank, or probability",
+        help="client selection rule: fptas, fptas_stable, rank, or probability",
         type=str,
         default="fptas"
+    )
+    parser.add_argument(
+        "--min_selected_clients",
+        type=int,
+        default=0,
+        help="minimum selected clients requested by fptas_stable",
+    )
+    parser.add_argument(
+        "--min_model_coverage",
+        type=float,
+        default=0.0,
+        help="minimum max natural p_i requested by fptas_stable",
     )
     parser.add_argument(
         "--platform_value_max",

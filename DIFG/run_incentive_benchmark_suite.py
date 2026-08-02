@@ -84,6 +84,8 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
         str(args.lr),
         "--lr_scheduler",
         args.lr_scheduler,
+        "--lr_schedule_clock",
+        args.lr_schedule_clock,
         "--log_freq",
         str(args.log_freq),
         "--device",
@@ -110,6 +112,10 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
         args.availability_mode,
         "--selection_rule",
         args.selection_rule,
+        "--min_selected_clients",
+        str(args.min_selected_clients),
+        "--min_model_coverage",
+        str(args.min_model_coverage),
         "--platform_value_max",
         str(args.platform_value_max),
         "--saturation_xi",
@@ -294,6 +300,7 @@ def parse_args():
     parser.add_argument("--bz", type=int, default=64)
     parser.add_argument("--lr", type=float, default=0.05)
     parser.add_argument("--lr_scheduler", default="multi_step")
+    parser.add_argument("--lr_schedule_clock", choices=("global_round", "local_update"), default="local_update")
     parser.add_argument("--log_freq", type=int, default=1)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--optimizer", default="sgd")
@@ -307,6 +314,8 @@ def parse_args():
     parser.add_argument("--cost_mode", default="grouped")
     parser.add_argument("--availability_mode", default="grouped")
     parser.add_argument("--selection_rule", default="fptas")
+    parser.add_argument("--min_selected_clients", type=int, default=0)
+    parser.add_argument("--min_model_coverage", type=float, default=0.0)
     parser.add_argument("--platform_value_max", type=float, default=100.0)
     parser.add_argument("--saturation_xi", type=float, default=10.0)
     parser.add_argument("--platform_carbon_weight", type=float, default=1.0)

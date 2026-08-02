@@ -222,6 +222,18 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 ## 6. S2 核心数据集主实验
 
+### DICFL-Stable 修复版重跑（模式 2.3）
+
+修复版仅重跑 `Fair-Incentive-FedGreen`，使用模型统一覆盖掩码、未覆盖参数服务器值保留、真实动态宽度前向、`fptas_stable` 稳定选择和全局轮次学习率时钟。它与模式 2.1/2.2 的结果不得合并分析，也不能单独与旧提交生成的四个基线组成严格同版本主表。
+
+```bash
+chmod +x scripts/autodl_s2_main_core_dicfl_stable_v2.sh
+tmux new -s s2_dicfl_stable
+bash scripts/autodl_s2_main_core_dicfl_stable_v2.sh 2>&1 | tee s2_dicfl_stable.log
+```
+
+该脚本依次执行全量测试、EMNIST seed 777 的 25 轮预实验、自动门禁检查，以及 EMNIST/CIFAR-10 五随机种子的正式 DICFL 重跑。任何一步失败都会停止，正式实验不会启动。新实验名为 `s2_main_core_dicfl_stable_v2`，仍使用 `--skip_analysis`，下载结果包后在本地分析。
+
 该命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。
 
 在 tmux 中不要直接粘贴很长的多行命令，也不要粘贴 Markdown 代码块标记 ```bash 和 ```。推荐直接运行仓库内置脚本：

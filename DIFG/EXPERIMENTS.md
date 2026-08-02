@@ -205,6 +205,8 @@ python .\run_incentive_benchmark_suite.py `
 
 ## 7. S2：端到端主对比
 
+修复版 DICFL 使用 `fptas_stable`：先由 FPTAS 产生正漂移价值核心集合，再按“漂移价值降序、支付升序、客户端 ID 升序”加入覆盖锚点与最低客户端数补齐项。补齐允许非正漂移候选，但始终受在线、容量、IR、单客户端预算和累计轮预算约束；不可同时满足时记录 `stability_shortfall`。FPTAS 近似诊断仅对应 `core_selection_objective`，稳定处理后的实际目标记录为 `realized_selection_objective`，不得把前者的近似结论扩展至最终集合。
+
 ### 7.1 正式比较方法
 
 主结果表只保留四个外部基线，并与一个本文方法 DICFL 进行比较。代码中 `Fair-Incentive-FedGreen` 为 DICFL 的当前实验实现名，论文图表统一显示为 `DICFL`；`Incentive-FedGreen` 不再作为并列本文方法进入主结果表，而作为去除公平机制的消融版本报告。
@@ -640,7 +642,7 @@ foreach ($mode in $modes) {
 
 `final_accuracy`、逐轮 `accuracy/test_accuracy` 和对应损失必须按结果包记录的 `evaluation_protocol` 解释。`independent_test_clients` 表示在独立测试客户端上评估；`train_client_holdout` 表示在训练客户端各自的本地留出测试集上加权评估。不同评估协议的结果不得直接合并或比较。
 
-包含 `evaluation_protocol` 的新结果包使用模式版本 2.2；分析脚本仍兼容既有的 2.1 结果包，但 2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
+包含 DICFL-Stable 稳定选择、动态宽度覆盖和全局学习率字段的新结果包使用模式版本 2.3；分析脚本仍兼容既有的 2.1/2.2 结果包，但不同模式版本不得合并分析。2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
 
 ### 13.2 激励、福利与公平指标
 

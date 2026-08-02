@@ -112,7 +112,7 @@ def _write_indexed_group(group_dir, include_summary=True):
         },
     )
     index_fields = [
-        "schema_version", "suite_task_id", "status", "global_rounds_csv",
+        "schema_version", "suite_task_id", "status", "run_key", "global_rounds_csv",
         "client_rounds_csv", "summary_csv", "run_config_json", "run_status_json",
         "artifact_manifest_csv",
     ]
@@ -123,6 +123,7 @@ def _write_indexed_group(group_dir, include_summary=True):
             "schema_version": SCHEMA_VERSION,
             "suite_task_id": "task0001",
             "status": "completed",
+            "run_key": "emnist/seed1234/Incentive-FedGreen/run_test",
             "global_rounds_csv": str(global_path),
             "client_rounds_csv": str(client_path),
             "summary_csv": str(summary_path),
@@ -148,3 +149,24 @@ def test_indexed_sources_accept_complete_package_and_reject_missing_artifact(tmp
     assert issues
     assert report[0]["validation_status"] == "incomplete"
     assert "summary_csv is missing" in report[0]["issue"]
+
+
+def test_indexed_sources_rebase_missing_linux_paths_after_download(tmp_path):
+    group = tmp_path / "downloaded"
+    _write_indexed_group(group, include_summary=True)
+    index_path = group / "index.csv"
+    with open(index_path, "r", encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+        fields = list(rows[0])
+    for column in (
+        "global_rounds_csv", "client_rounds_csv", "summary_csv", "run_config_json",
+        "run_status_json", "artifact_manifest_csv",
+    ):
+        rows[0][column] = "/root/autodl-tmp/results/run_test/" + os.path.basename(rows[0][column])
+    write_csv(str(index_path), fields, rows)
+
+    sources, report, issues = _indexed_run_sources(str(group))
+
+    assert not issues
+    assert report[0]["validation_status"] == "complete"
+    assert len(sources["summary"]) == 1

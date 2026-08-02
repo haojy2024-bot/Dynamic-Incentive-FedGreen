@@ -4,26 +4,41 @@ import torch
 import torch.nn as nn
 
 
-def mask_layer_cnn(param, key, p):
-    mask_w = torch.ones(param.shape, device=param.data.device)
-    #print(p)
-    stop_idx = int(mask_w.size(0) * p)
-    if key == 'fc1.bias':
-        return mask_w
-    if key.find('bias') != -1:
-        mask_b = torch.ones(param.shape, device=param.data.device)
-        stop_idx = int(mask_b.size(0) * p)
-        mask_b[stop_idx:] = 0
-        return mask_b
-    if key == 'conv1.weight':
-        mask_w[stop_idx:] = 0
-    elif key == 'conv2.weight':
-        prev_stop_idx = int(mask_w.size(1) * p)
-        mask_w[stop_idx:, prev_stop_idx:] = 0
-    elif key == 'fc1.weight':
-        stop_idx = int(mask_w.size(1) * p)
-        mask_w[:, stop_idx:] = 0
-    return mask_w
+def model_coverage_masks(model, p):
+    """Return the exact parameter coverage used by a dynamic-width forward pass."""
+    p = float(p)
+    if not 0 < p <= 1:
+        raise ValueError(f"dynamic model width p must lie in (0, 1], got {p}")
+    provider = getattr(model, "coverage_masks", None)
+    if provider is None:
+        if p < 1.0:
+            raise RuntimeError(
+                f"{type(model).__name__} does not support dynamic width, but received p_i={p:.6g}"
+            )
+        return {
+            key: torch.ones_like(value, dtype=torch.bool, device=value.device)
+            for key, value in model.state_dict(keep_vars=True).items()
+            if torch.is_floating_point(value)
+        }
+    masks = provider(p)
+    state = model.state_dict(keep_vars=True)
+    for key, value in state.items():
+        if not torch.is_floating_point(value):
+            continue
+        if key not in masks:
+            raise RuntimeError(f"dynamic-width mask is missing floating tensor {key}")
+        if masks[key].shape != value.shape:
+            raise RuntimeError(
+                f"dynamic-width mask shape mismatch for {key}: {masks[key].shape} != {value.shape}"
+            )
+    return masks
+
+
+def model_coverage_ratio(model, p):
+    masks = model_coverage_masks(model, p)
+    covered = sum(int(mask.count_nonzero().item()) for mask in masks.values())
+    total = sum(mask.numel() for mask in masks.values())
+    return covered / total if total else 1.0
 
 
 def fjord_average_learners(learners,
@@ -42,14 +57,21 @@ def fjord_average_learners(learners,
         weights = weights.to(learners[0].device)
 
     target_state_dict = target_learner.model.state_dict(keep_vars=True)
+    previous_state = {
+        key: value.detach().clone()
+        for key, value in target_state_dict.items()
+    }
+    learner_masks = [
+        model_coverage_masks(learner.model, getattr(learner.model, "p", 1.0))
+        for learner in learners
+    ]
 
-    masks = {}
     for key in target_state_dict:
 
-        if target_state_dict[key].data.dtype == torch.float32:
+        if torch.is_floating_point(target_state_dict[key].data):
 
-            if average_params:
-                target_state_dict[key].data.fill_(0.)
+            weighted_sum = torch.zeros_like(target_state_dict[key].data)
+            coverage_weight = torch.zeros_like(target_state_dict[key].data)
 
             if average_gradients:
                 target_state_dict[key].grad = target_state_dict[key].data.clone()
@@ -60,14 +82,12 @@ def fjord_average_learners(learners,
                 learner_weight = weights[learner_id]
 
                 if average_params:
-                    mask = mask_layer_cnn(state_dict[key].data, key, learner.model.p)
-                    if key in masks:
-                        masks[key] += learner_weight * mask
-                    else:
-                        masks[key] = learner_weight * mask
-                    target_state_dict[key].data += (
-                        learner_weight * state_dict[key].data.clone() * mask
+                    mask = learner_masks[learner_id][key].to(
+                        device=state_dict[key].device,
+                        dtype=state_dict[key].dtype,
                     )
+                    coverage_weight += learner_weight * mask
+                    weighted_sum += learner_weight * state_dict[key].data * mask
 
                 if average_gradients:
                     if state_dict[key].grad is not None:
@@ -77,15 +97,17 @@ def fjord_average_learners(learners,
                             "trying to average_gradients before back propagation,"
                             " you should set `average_gradients=False`."
                         )
-            target_state_dict[key].data /= masks[key].clamp_min(torch.finfo(torch.float32).eps)
+            if average_params:
+                covered = coverage_weight > 0
+                target_state_dict[key].data.copy_(previous_state[key])
+                target_state_dict[key].data[covered] = (
+                    weighted_sum[covered] / coverage_weight[covered]
+                )
 
 
         else:
-            # tracked batches
-            target_state_dict[key].data.fill_(0)
-            for learner_id, learner in enumerate(learners):
-                state_dict = learner.model.state_dict()
-                target_state_dict[key].data += state_dict[key].data.clone()
+            # Integer/bool buffers are server state, not arithmetic parameters.
+            target_state_dict[key].data.copy_(previous_state[key])
 
 
 def average_learners(

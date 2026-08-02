@@ -184,8 +184,22 @@ class Aggregator(ABC):
         self.cafe_effective_carbon_cost_budget = 0.0
         self.cafe_cumulative_carbon_cost = 0.0
         self.round_cafe_carbon_queue_before = 0.0
+        first_global_learner = self.global_learners_ensemble[0]
+        scheduler_base_lrs = getattr(first_global_learner.lr_scheduler, "base_lrs", None)
+        self.initial_learning_rate = float(
+            scheduler_base_lrs[0]
+            if scheduler_base_lrs
+            else first_global_learner.optimizer.param_groups[0]["lr"]
+        )
+        self.round_learning_rate = self.initial_learning_rate
         if self.incentive_config is not None:
             config = self.incentive_config
+            if config.lr_schedule_clock == "global_round":
+                for client in self.clients:
+                    for learner in client.learners_ensemble:
+                        learner.scheduler_step_enabled = False
+                for learner in self.global_learners_ensemble:
+                    learner.scheduler_step_enabled = False
             durations = [
                 max(float(getattr(client, "oort_estimated_duration", 1.0)), 1e-12)
                 for client in self.clients
@@ -228,6 +242,25 @@ class Aggregator(ABC):
                 self.cafe_effective_carbon_cost_budget
                 / config.carbon_utility_scale
             )
+
+    def _learning_rate_for_round(self, round_number):
+        config = self.incentive_config
+        if config is None or config.lr_schedule_clock != "global_round":
+            return float(self.global_learners_ensemble[0].optimizer.param_groups[0]["lr"])
+        scheduler = self.global_learners_ensemble[0].lr_scheduler
+        if scheduler is not None and type(scheduler).__name__ == "MultiStepLR":
+            if round_number <= 50:
+                return self.initial_learning_rate
+            if round_number <= 75:
+                return self.initial_learning_rate * 0.1
+            return self.initial_learning_rate * 0.01
+        return self.initial_learning_rate
+
+    def _set_round_learning_rate(self, selected_records):
+        self.round_learning_rate = self._learning_rate_for_round(self.c_round + 1)
+        for record in selected_records:
+            for learner in record["client"].learners_ensemble:
+                learner.set_learning_rate(self.round_learning_rate)
     @abstractmethod
     def mix(self):
         pass
@@ -615,6 +648,9 @@ class FjordAggregator(Aggregator):
         )
         requires_budget = config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
         for record in candidate_records:
+            record["selected_by_core_fptas"] = 0
+            record["selected_by_stability_fill"] = 0
+            record["coverage_anchor"] = 0
             record["ir_feasible"] = int(not requires_ir or record["utility"] >= 0)
             record["budget_feasible"] = int(
                 not requires_budget or 0.0 <= record["payment"] <= round_budget
@@ -638,6 +674,22 @@ class FjordAggregator(Aggregator):
             "payment": 0.0,
         }
         if not candidate_records:
+            if config.uses_stable_fptas:
+                reasons = []
+                if config.min_selected_clients > 0:
+                    reasons.append(
+                        f"candidate_unavailable:selected_count=0<{config.min_selected_clients}"
+                    )
+                if config.min_model_coverage > 0:
+                    reasons.append(
+                        f"coverage_candidate_unavailable:max_selected_p=0<{config.min_model_coverage:.6g}"
+                    )
+                self.round_selection_diagnostics.update({
+                    "core_selected_count": 0,
+                    "stability_fill_count": 0,
+                    "coverage_anchor_client_id": "",
+                    "stability_shortfall": ";".join(reasons),
+                })
             return []
 
         if config.mechanism == "Oort":
@@ -703,6 +755,21 @@ class FjordAggregator(Aggregator):
                 record["solver_feasible"] for record in candidate_records
             )
             diagnostics["max_items"] = self.n_clients_per_round
+            for record in selected:
+                record["selected_by_core_fptas"] = 1
+            diagnostics.update({
+                "core_selected_count": len(selected),
+                "stability_fill_count": 0,
+                "coverage_anchor_client_id": "",
+                "stability_shortfall": "",
+            })
+            if config.uses_stable_fptas:
+                selected = self._apply_stability_guarantees(
+                    selected,
+                    feasible_records,
+                    round_budget,
+                    diagnostics,
+                )
             self.round_selection_diagnostics = diagnostics
             return selected
 
@@ -750,6 +817,130 @@ class FjordAggregator(Aggregator):
             for record in selected
         )
         self.round_selection_diagnostics["payment"] = budget_used
+        return selected
+
+    def _apply_stability_guarantees(self, core, feasible_records, round_budget, diagnostics):
+        """Lexicographically extend an FPTAS core without violating IR or budget."""
+        config = self.incentive_config
+        capacity = self.n_clients_per_round
+        requested_count = config.min_selected_clients
+        fill_target = min(requested_count, capacity)
+        selected = list(core)
+        selected_ids = {record["client_id"] for record in selected}
+        budget_used = sum(float(record["payment"]) for record in selected)
+        def client_id_key(record):
+            value = record["client_id"]
+            try:
+                return (0, int(value))
+            except (TypeError, ValueError):
+                return (1, str(value))
+
+        ranked = sorted(
+            (record for record in feasible_records if record["client_id"] not in selected_ids),
+            key=lambda record: (
+                -float(record.get("drift_value", 0.0)),
+                float(record.get("payment", 0.0)),
+                client_id_key(record),
+            ),
+        )
+
+        def can_add(candidate):
+            if len(selected) >= capacity:
+                return False
+            new_budget = budget_used + float(candidate["payment"])
+            if new_budget > round_budget + config.epsilon:
+                return False
+            remaining_slots_needed = max(0, fill_target - (len(selected) + 1))
+            if remaining_slots_needed == 0:
+                return True
+            remaining_payments = sorted(
+                float(record["payment"])
+                for record in ranked
+                if record["client_id"] not in selected_ids
+                and record["client_id"] != candidate["client_id"]
+            )
+            return (
+                len(remaining_payments) >= remaining_slots_needed
+                and new_budget + sum(remaining_payments[:remaining_slots_needed])
+                <= round_budget + config.epsilon
+            )
+
+        def append(candidate, anchor=False):
+            nonlocal budget_used
+            selected.append(candidate)
+            selected_ids.add(candidate["client_id"])
+            budget_used += float(candidate["payment"])
+            candidate["selected_by_stability_fill"] = 1
+            if anchor:
+                candidate["coverage_anchor"] = 1
+                diagnostics["coverage_anchor_client_id"] = candidate["client_id"]
+
+        max_selected_p = max((float(record["p_i"]) for record in selected), default=0.0)
+        if max_selected_p + config.epsilon < config.min_model_coverage:
+            for candidate in ranked:
+                if (
+                    candidate["client_id"] not in selected_ids
+                    and float(candidate["p_i"]) + config.epsilon >= config.min_model_coverage
+                ):
+                    if can_add(candidate):
+                        append(candidate, anchor=True)
+                        break
+                    if len(selected) >= capacity and selected:
+                        removable = sorted(
+                            selected,
+                            key=lambda record: (
+                                float(record.get("drift_value", 0.0)),
+                                -float(record.get("payment", 0.0)),
+                                client_id_key(record),
+                            ),
+                        )
+                        victim = removable[0]
+                        replacement_budget = (
+                            budget_used - float(victim["payment"]) + float(candidate["payment"])
+                        )
+                        if replacement_budget <= round_budget + config.epsilon:
+                            selected.remove(victim)
+                            selected_ids.remove(victim["client_id"])
+                            budget_used -= float(victim["payment"])
+                            victim["selected_by_core_fptas"] = 0
+                            append(candidate, anchor=True)
+                            break
+
+        for candidate in ranked:
+            if len(selected) >= fill_target:
+                break
+            if candidate["client_id"] not in selected_ids and can_add(candidate):
+                append(candidate)
+
+        max_selected_p = max((float(record["p_i"]) for record in selected), default=0.0)
+        reasons = []
+        if len(selected) < requested_count:
+            if capacity < requested_count:
+                cause = "capacity_insufficient"
+            elif len(feasible_records) < requested_count:
+                cause = "ir_or_candidate_insufficient"
+            else:
+                cause = "budget_insufficient"
+            reasons.append(f"{cause}:selected_count={len(selected)}<{requested_count}")
+        if max_selected_p + config.epsilon < config.min_model_coverage:
+            has_coverage_candidate = any(
+                float(record["p_i"]) + config.epsilon >= config.min_model_coverage
+                for record in feasible_records
+            )
+            cause = (
+                "coverage_budget_or_capacity"
+                if has_coverage_candidate
+                else "coverage_candidate_unavailable"
+            )
+            reasons.append(
+                f"{cause}:max_selected_p={max_selected_p:.6g}<{config.min_model_coverage:.6g}"
+            )
+        diagnostics.update({
+            "stability_fill_count": sum(record["selected_by_stability_fill"] for record in selected),
+            "stability_shortfall": ";".join(reasons),
+            "payment": budget_used,
+            "realized_objective": sum(float(record.get("drift_value", 0.0)) for record in selected),
+        })
         return selected
 
     def _selection_outcome(self, record, selected):
@@ -833,6 +1024,9 @@ class FjordAggregator(Aggregator):
                 "selected_count_before": selected_count_after - selected,
                 "selected_count_after": selected_count_after,
                 "selected_count": selected_count_after,
+                "selected_by_core_fptas": record.get("selected_by_core_fptas", 0) if selected else 0,
+                "selected_by_stability_fill": record.get("selected_by_stability_fill", 0) if selected else 0,
+                "coverage_anchor": record.get("coverage_anchor", 0) if selected else 0,
             })
         return rows
 
@@ -897,12 +1091,17 @@ class FjordAggregator(Aggregator):
             selected_records = self._select_candidate_records(candidate_records)
             self.sampled_clients = [record["client"] for record in selected_records]
 
+        self._set_round_learning_rate(selected_records)
+
         timeArr = []
         pArr = []
         energyC = []
         carbonIntensity = []
         for record in selected_records:
             client = record["client"]
+            for learner in client.learners_ensemble:
+                model_coverage_masks(learner.model, record["p_i"])
+                learner.model.p = float(record["p_i"])
             client.current_payment = record["payment"]
             client.current_utility = record["utility"]
             client.current_green_score = record["green_score"]
@@ -1007,6 +1206,20 @@ class FjordAggregator(Aggregator):
             - self.round_total_payment
         )
         social_welfare = platform_utility + sum(record["utility"] for record in selected_records)
+        max_selected_p = max((float(record["p_i"]) for record in selected_records), default=0.0)
+        actual_parameter_coverage = (
+            model_coverage_ratio(self.global_learners_ensemble[0].model, max_selected_p)
+            if selected_records else 0.0
+        )
+        target_count = config.min_selected_clients if config is not None else 0
+        stability_met = int(
+            config is None
+            or not config.uses_stable_fptas
+            or (
+                len(selected_records) >= target_count
+                and max_selected_p + config.epsilon >= config.min_model_coverage
+            )
+        )
         self.round_global_record = {
             "round": self.c_round,
             "total_carbon": round_carbon,
@@ -1035,6 +1248,11 @@ class FjordAggregator(Aggregator):
             "fptas_kappa": self.round_selection_diagnostics.get("kappa", 0.0),
             "scaled_selection_objective": self.round_selection_diagnostics.get("scaled_objective", 0),
             "selection_objective": self.round_selection_diagnostics.get("objective", 0.0),
+            "core_selection_objective": self.round_selection_diagnostics.get("objective", 0.0),
+            "realized_selection_objective": self.round_selection_diagnostics.get(
+                "realized_objective",
+                self.round_selection_diagnostics.get("objective", 0.0),
+            ),
             "selection_candidates": self.round_selection_diagnostics.get("candidate_count", 0),
             "available_clients": self.round_selection_diagnostics.get("available_count", 0),
             "feasible_clients": self.round_selection_diagnostics.get("feasible_count", 0),
@@ -1042,6 +1260,14 @@ class FjordAggregator(Aggregator):
             "effective_round_budget": self.round_selection_diagnostics.get("effective_budget", 0.0),
             "solver_payment": self.round_selection_diagnostics.get("payment", 0.0),
             "selected_clients": len(selected_records),
+            "core_selected_clients": self.round_selection_diagnostics.get("core_selected_count", 0),
+            "stability_fill_clients": self.round_selection_diagnostics.get("stability_fill_count", 0),
+            "coverage_anchor_client_id": self.round_selection_diagnostics.get("coverage_anchor_client_id", ""),
+            "max_selected_p": max_selected_p,
+            "actual_parameter_coverage": actual_parameter_coverage,
+            "stability_constraints_met": stability_met,
+            "stability_shortfall": self.round_selection_diagnostics.get("stability_shortfall", ""),
+            "learning_rate": self.round_learning_rate,
             "cafe_carbon_queue_before": self.round_cafe_carbon_queue_before,
             "cafe_carbon_queue_after": self.cafe_carbon_queue,
             "cafe_carbon_queue": self.cafe_carbon_queue,

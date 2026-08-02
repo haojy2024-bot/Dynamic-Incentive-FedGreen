@@ -201,6 +201,9 @@ def build_incentive_config(args_):
         cafe_utility_weight=args_.cafe_utility_weight,
         cafe_carbon_budget_ratio=args_.cafe_carbon_budget_ratio,
         cafe_initial_queue=args_.cafe_initial_queue,
+        min_selected_clients=args_.min_selected_clients,
+        min_model_coverage=args_.min_model_coverage,
+        lr_schedule_clock=args_.lr_schedule_clock,
     )
 
 
@@ -555,6 +558,9 @@ def _experiment_metadata(
         "cafe_utility_weight": config.cafe_utility_weight,
         "cafe_carbon_budget_ratio": config.cafe_carbon_budget_ratio,
         "cafe_initial_queue": config.cafe_initial_queue,
+        "min_selected_clients": config.min_selected_clients,
+        "min_model_coverage": config.min_model_coverage,
+        "lr_schedule_clock": config.lr_schedule_clock,
     }
 
 
@@ -593,6 +599,10 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         for client_id, available in availability_by_client.items()
         if available > 0
     ]
+    round_selected_counts = [int(row.get("selected_clients", 0)) for row in global_rows]
+    round_max_selected_p = [float(row.get("max_selected_p", 0.0)) for row in global_rows]
+    accuracies = [float(row.get("accuracy", 0.0)) for row in global_rows]
+    accuracy_drops = [max(0.0, before - after) for before, after in zip(accuracies, accuracies[1:])]
     result_id = final.get("result_id", "")
     result_dir = final.get("result_dir", "")
     summary = _experiment_metadata(
@@ -621,6 +631,15 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "cafe_effective_carbon_budget": final.get("cafe_effective_carbon_budget", 0.0),
         "cafe_effective_carbon_cost_budget": final.get("cafe_effective_carbon_cost_budget", 0.0),
         "final_oort_preferred_duration": final.get("oort_preferred_duration_current", 0.0),
+        "empty_rounds": sum(count == 0 for count in round_selected_counts),
+        "stability_shortfall_rounds": sum(
+            not bool(int(row.get("stability_constraints_met", 1))) for row in global_rows
+        ),
+        "min_selected_count": min(round_selected_counts or [0]),
+        "mean_selected_count": float(np.mean(round_selected_counts or [0])),
+        "min_max_selected_p": min(round_max_selected_p or [0.0]),
+        "mean_max_selected_p": float(np.mean(round_max_selected_p or [0.0])),
+        "max_single_round_accuracy_drop": max(accuracy_drops or [0.0]),
         "target_accuracy": args_.target_accuracy,
         "target_round": target_round,
         "target_carbon": target_carbon,
@@ -640,7 +659,8 @@ def _result_fieldnames():
         "baseline_variant", "oort_exploration_rate", "oort_system_penalty",
         "oort_preferred_duration", "oort_pacer_step", "oort_pacer_window",
         "oort_duration_ema", "cafe_utility_weight", "cafe_carbon_budget_ratio",
-        "cafe_initial_queue",
+        "cafe_initial_queue", "min_selected_clients", "min_model_coverage",
+        "lr_schedule_clock",
     ]
     global_fields = [
         "round", *metadata_fields, "accuracy", "loss", "train_accuracy", "train_loss",
@@ -652,8 +672,12 @@ def _result_fieldnames():
         "budget_queue_after", "budget_queue", "mean_participation_queue_before",
         "mean_participation_queue_after", "mean_participation_queue", "round_fptas_epsilon",
         "fptas_kappa", "scaled_selection_objective", "selection_objective",
+        "core_selection_objective", "realized_selection_objective",
         "selection_candidates", "available_clients", "feasible_clients",
         "selection_capacity", "effective_round_budget", "solver_payment", "selected_clients",
+        "core_selected_clients", "stability_fill_clients", "coverage_anchor_client_id",
+        "max_selected_p", "actual_parameter_coverage", "stability_constraints_met",
+        "stability_shortfall", "learning_rate",
         "cafe_carbon_queue_before", "cafe_carbon_queue_after", "cafe_carbon_queue",
         "cafe_average_carbon_cost", "cafe_effective_carbon_budget",
         "cafe_effective_carbon_cost_budget",
@@ -673,7 +697,8 @@ def _result_fieldnames():
         "oort_explored", "cafe_marginal_value", "carbon_budget_feasible",
         "participation_queue_before", "participation_queue_after", "participation_queue",
         "availability_count", "availability_conditioned_rate", "selected_count_before",
-        "selected_count_after", "selected_count",
+        "selected_count_after", "selected_count", "selected_by_core_fptas",
+        "selected_by_stability_fill", "coverage_anchor",
     ]
     summary_fields = [
         *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
@@ -682,7 +707,9 @@ def _result_fieldnames():
         "min_availability_conditioned_rate", "final_budget_queue",
         "final_mean_participation_queue", "final_cafe_carbon_queue",
         "cafe_effective_carbon_budget", "cafe_effective_carbon_cost_budget",
-        "final_oort_preferred_duration",
+        "final_oort_preferred_duration", "empty_rounds", "stability_shortfall_rounds",
+        "min_selected_count", "mean_selected_count", "min_max_selected_p",
+        "mean_max_selected_p", "max_single_round_accuracy_drop",
         "target_accuracy", "target_round", "target_carbon",
     ]
     return global_fields, client_fields, summary_fields

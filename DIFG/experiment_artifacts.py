@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 import numpy as np
 
 
-SCHEMA_VERSION = "2.2"
-SUPPORTED_SCHEMA_VERSIONS = frozenset({"2.1", SCHEMA_VERSION})
+SCHEMA_VERSION = "2.3"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({"2.1", "2.2", SCHEMA_VERSION})
 _VOLATILE_ARGUMENTS = {
     "experiment_group",
     "experiment_name",

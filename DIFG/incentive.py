@@ -71,6 +71,9 @@ class IncentiveConfig:
     cafe_utility_weight: float = 1.0
     cafe_carbon_budget_ratio: float = 0.7
     cafe_initial_queue: float = 0.1
+    min_selected_clients: int = 0
+    min_model_coverage: float = 0.0
+    lr_schedule_clock: str = "local_update"
 
     def __post_init__(self):
         if self.mechanism not in INCENTIVE_MECHANISMS:
@@ -101,6 +104,12 @@ class IncentiveConfig:
             raise ValueError("cafe_carbon_budget_ratio must lie in (0, 1]")
         if self.cafe_initial_queue < 0:
             raise ValueError("cafe_initial_queue must be non-negative")
+        if self.min_selected_clients < 0:
+            raise ValueError("min_selected_clients must be non-negative")
+        if not 0 <= self.min_model_coverage <= 1:
+            raise ValueError("min_model_coverage must lie in [0, 1]")
+        if self.lr_schedule_clock not in {"global_round", "local_update"}:
+            raise ValueError("lr_schedule_clock must be global_round or local_update")
         if (
                 self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
                 and not self.no_carbon_penalty
@@ -112,8 +121,12 @@ class IncentiveConfig:
     def uses_fptas(self):
         return (
             self.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
-            and self.selection_rule == "fptas"
+            and self.selection_rule in {"fptas", "fptas_stable"}
         )
+
+    @property
+    def uses_stable_fptas(self):
+        return self.uses_fptas and self.selection_rule == "fptas_stable"
 
     @property
     def fairness_queue_enabled(self):

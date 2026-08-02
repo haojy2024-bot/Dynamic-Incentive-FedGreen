@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import pytest
+import torch
 
 from aggregator import FjordAggregator
 from incentive import (
@@ -184,3 +185,121 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     assert unselected_row["candidate_carbon_cost"] is not None
     assert unselected_row["payment"] == 0.0
     assert unselected_row["participation_queue_before"] != unselected_row["participation_queue_after"]
+
+
+def _stable_record(client_id, p_i, payment, drift):
+    return {
+        "client_id": client_id,
+        "p_i": p_i,
+        "payment": payment,
+        "utility": 0.1,
+        "drift_value": drift,
+        "drift_value_positive": max(drift, 0.0),
+    }
+
+
+def _stable_aggregator(round_budget=10.0):
+    aggregator = FjordAggregator.__new__(FjordAggregator)
+    aggregator.incentive_config = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen",
+        selection_rule="fptas_stable",
+        min_selected_clients=5,
+        min_model_coverage=0.6,
+        round_budget=round_budget,
+        total_budget=100.0,
+        total_rounds=10,
+    )
+    aggregator.n_clients_per_round = 5
+    aggregator.total_payment = 0.0
+    aggregator.round_selection_diagnostics = {}
+    return aggregator
+
+
+def test_stable_fptas_adds_coverage_anchor_and_minimum_clients():
+    aggregator = _stable_aggregator()
+    records = [
+        _stable_record(0, 0.2, 1.0, 8.0),
+        _stable_record(1, 0.3, 1.0, 7.0),
+        _stable_record(2, 0.4, 1.0, -1.0),
+        _stable_record(3, 0.5, 1.0, -2.0),
+        _stable_record(4, 0.6, 1.0, -3.0),
+        _stable_record(5, 0.8, 1.0, -4.0),
+    ]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert len(selected) == 5
+    assert max(record["p_i"] for record in selected) >= 0.6
+    assert sum(record["payment"] for record in selected) <= 10.0
+    assert sum(record["coverage_anchor"] for record in selected) == 1
+    assert aggregator.round_selection_diagnostics["stability_shortfall"] == ""
+
+
+def test_stable_fptas_records_budget_shortfall_without_violation():
+    aggregator = _stable_aggregator(round_budget=3.0)
+    records = [
+        _stable_record(client_id, 0.6 if client_id == 0 else 0.2, 1.0, 5.0 - client_id)
+        for client_id in range(6)
+    ]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert len(selected) <= 3
+    assert sum(record["payment"] for record in selected) <= 3.0
+    assert "selected_count=" in aggregator.round_selection_diagnostics["stability_shortfall"]
+
+
+def test_stable_fptas_records_empty_candidate_shortfall():
+    aggregator = _stable_aggregator()
+
+    selected = aggregator._select_candidate_records([])
+
+    assert selected == []
+    assert "candidate_unavailable" in aggregator.round_selection_diagnostics["stability_shortfall"]
+    assert "coverage_candidate_unavailable" in aggregator.round_selection_diagnostics["stability_shortfall"]
+
+
+def test_global_round_learning_rate_boundaries():
+    parameter = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.SGD([parameter], lr=0.05)
+    scheduler = torch.optim.lr_scheduler.MultiStepLR(optimizer, milestones=[50, 75], gamma=0.1)
+    learner = type("LearnerStub", (), {"optimizer": optimizer, "lr_scheduler": scheduler})()
+    aggregator = FjordAggregator.__new__(FjordAggregator)
+    aggregator.incentive_config = IncentiveConfig(lr_schedule_clock="global_round")
+    aggregator.global_learners_ensemble = [learner]
+    aggregator.initial_learning_rate = 0.05
+
+    assert aggregator._learning_rate_for_round(50) == pytest.approx(0.05)
+    assert aggregator._learning_rate_for_round(51) == pytest.approx(0.005)
+    assert aggregator._learning_rate_for_round(75) == pytest.approx(0.005)
+    assert aggregator._learning_rate_for_round(76) == pytest.approx(0.0005)
+
+
+def test_global_round_sets_identical_learning_rate_for_selected_clients():
+    aggregator = _stable_aggregator()
+    aggregator.incentive_config.lr_schedule_clock = "global_round"
+    aggregator.c_round = 50
+    aggregator.initial_learning_rate = 0.05
+    parameter = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.SGD([parameter], lr=0.05)
+    scheduler = torch.optim.lr_scheduler.MultiStepLR(optimizer, milestones=[50, 75], gamma=0.1)
+    aggregator.global_learners_ensemble = [
+        type("GlobalLearner", (), {"optimizer": optimizer, "lr_scheduler": scheduler})()
+    ]
+
+    class LocalLearner:
+        def __init__(self):
+            self.value = None
+
+        def set_learning_rate(self, value):
+            self.value = value
+
+    learners = [LocalLearner(), LocalLearner()]
+    records = [
+        {"client": type("ClientStub", (), {"learners_ensemble": [learner]})()}
+        for learner in learners
+    ]
+
+    aggregator._set_round_learning_rate(records)
+
+    assert [learner.value for learner in learners] == pytest.approx([0.005, 0.005])

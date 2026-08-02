@@ -63,6 +63,7 @@ class Learner:
         self.device = device
         self.optimizer = optimizer
         self.lr_scheduler = lr_scheduler
+        self.scheduler_step_enabled = True
         self.is_binary_classification = is_binary_classification
         self.last_training_loss = 0.0
 
@@ -73,7 +74,7 @@ class Learner:
          perform one optimizer step, requires the gradients to be already computed.
         """
         self.optimizer.step()
-        if self.lr_scheduler:
+        if self.lr_scheduler and self.scheduler_step_enabled:
             self.lr_scheduler.step()
 
     def compute_gradients_and_loss(self, batch, weights=None, p=None):
@@ -151,7 +152,7 @@ class Learner:
         loss.backward()
 
         self.optimizer.step()
-        if self.lr_scheduler:
+        if self.lr_scheduler and self.scheduler_step_enabled:
             self.lr_scheduler.step()
 
         self.last_training_loss = float(loss.detach().cpu())
@@ -289,8 +290,12 @@ class Learner:
         for step in range(n_epochs):
             self.fit_epoch(iterator, weights, p)
 
-            if self.lr_scheduler is not None:
+            if self.lr_scheduler is not None and self.scheduler_step_enabled:
                 self.lr_scheduler.step()
+
+    def set_learning_rate(self, learning_rate):
+        for group in self.optimizer.param_groups:
+            group["lr"] = float(learning_rate)
 
     def get_mask(self, p=1.):
         pass
