@@ -4,6 +4,8 @@ set -euo pipefail
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 RESULTS_ROOT="${RESULTS_ROOT:-experiment_results}"
 LOG_DIR="${LOG_DIR:-server_logs}"
+DATASETS="${DATASETS:-emnist}"
+SEEDS="${SEEDS:-1234}"
 
 cd "$PROJECT_DIR"
 mkdir -p "$LOG_DIR"
@@ -23,10 +25,12 @@ fi
 echo "Project: $PROJECT_DIR"
 echo "Git commit: $GIT_COMMIT"
 echo "Results root: $RESULTS_ROOT"
+echo "Datasets: $DATASETS"
+echo "Seeds: $SEEDS"
 
 COMMON_ARGS=(
-    --datasets "emnist,cifar10"
-    --seeds "1234,2024,3407,45231,9876"
+    --datasets "$DATASETS"
+    --seeds "$SEEDS"
     --mechanisms "Fair-Incentive-FedGreen"
     --n_rounds 100
     --n_learners 1
