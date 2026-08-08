@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Compatibility/diagnostic path only.  The paper-aligned DICFL main mechanism
+# uses autodl_s2_main_core_dicfl_theory_aligned_v3.sh and selection_rule=fptas.
+
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 cd "$PROJECT_DIR"
 

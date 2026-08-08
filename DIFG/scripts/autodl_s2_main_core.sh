@@ -13,13 +13,14 @@ python ./run_incentive_benchmark_suite.py \
     --bz 64 \
     --lr 0.05 \
     --lr_scheduler multi_step \
+    --lr_schedule_clock global_round \
     --log_freq 1 \
     --device cuda \
     --optimizer sgd \
     --sampling_rate 0.1 \
     --incentive_alpha 1.0 \
     --incentive_beta 0.5 \
-    --incentive_gamma 0.5 \
+    --incentive_gamma 0.0 \
     --round_budget 100 \
     --total_budget 10000 \
     --carbon_mode periodic \
@@ -45,7 +46,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_v1 \
+    --experiment_name s2_main_core_theory_aligned_v3 \
     --skip_analysis \
     -- \
     --local_steps 1 \

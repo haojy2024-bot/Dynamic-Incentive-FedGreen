@@ -222,19 +222,20 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 ## 6. S2 核心数据集主实验
 
-### DICFL-Stable 修复版重跑（模式 2.3）
+### DICFL 论文对齐版重跑（模式 2.4）
 
-修复版仅重跑 `Fair-Incentive-FedGreen`，使用模型统一覆盖掩码、未覆盖参数服务器值保留、真实动态宽度前向、`fptas_stable` 稳定选择和全局轮次学习率时钟。它与模式 2.1/2.2 的结果不得合并分析，也不能单独与旧提交生成的四个基线组成严格同版本主表。
+论文对齐版仅重跑 `Fair-Incentive-FedGreen`，使用未截断绿色支付、包含固定参与成本与隐私/机会成本的客户端效用、IR 与支付/预算可行的资格条件参与队列、纯 `fptas` 选择和全局轮次学习率时钟。正式配置不启用最低客户端数或模型覆盖率补齐。它与模式 2.1/2.2/2.3 的结果不得合并分析，也不能单独与旧提交生成的四个基线组成严格同版本主表；旧 Stable 脚本只用于历史诊断。
 
 ```bash
-chmod +x scripts/autodl_s2_main_core_dicfl_stable_v2.sh
-tmux new -s s2_dicfl_stable
-bash scripts/autodl_s2_main_core_dicfl_stable_v2.sh 2>&1 | tee s2_dicfl_stable.log
+chmod +x scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh
+mkdir -p server_logs
+tmux new -s s2_dicfl_v3
+bash scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh 2>&1 | tee server_logs/s2_main_core_dicfl_theory_aligned_v3.log
 ```
 
-该脚本依次执行全量测试、EMNIST seed 777 的 25 轮预实验、自动门禁检查，以及 EMNIST/CIFAR-10 五随机种子的正式 DICFL 重跑。任何一步失败都会停止，正式实验不会启动。新实验名为 `s2_main_core_dicfl_stable_v2`，仍使用 `--skip_analysis`，下载结果包后在本地分析。
+该脚本依次执行全量测试、EMNIST seed 777 的 25 轮预实验、模式 2.4 自动门禁检查，以及 EMNIST/CIFAR-10 五随机种子的正式 DICFL 重跑。门禁要求纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留，并核验 IR、支付/预算约束与碳守恒；任何一步失败都会停止，正式实验不会启动。若因空轮失败，只能在独立预实验中调整效用尺度等参数后重新冻结协议，不能改用 Stable 强制补齐。新实验名为 `s2_main_core_dicfl_theory_aligned_v3`，仍使用 `--skip_analysis`，下载结果包后在本地分析。
 
-该命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。
+上述专用脚本产生 `2 datasets x 5 seeds x 1 method = 10` 个正式运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。如需形成严格同版本五方法主表，应改运行下方 `autodl_s2_main_core.sh`，产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行。
 
 在 tmux 中不要直接粘贴很长的多行命令，也不要粘贴 Markdown 代码块标记 ```bash 和 ```。推荐直接运行仓库内置脚本：
 
@@ -248,12 +249,12 @@ bash scripts/autodl_s2_main_core.sh
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_v1.log 2>&1 &
-echo $! > server_logs/s2_main_core_v1.pid
-tail -f server_logs/s2_main_core_v1.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_theory_aligned_v3.log 2>&1 &
+echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
+tail -f server_logs/s2_main_core_theory_aligned_v3.log
 ```
 
-脚本内容等价于以下完整命令：
+以下命令显式展开脚本参数及其零值默认项：
 
 ```bash
 cd "$PROJECT_DIR"
@@ -266,19 +267,24 @@ python ./run_incentive_benchmark_suite.py \
     --bz 64 \
     --lr 0.05 \
     --lr_scheduler multi_step \
+    --lr_schedule_clock global_round \
     --log_freq 1 \
     --device cuda \
     --optimizer sgd \
     --sampling_rate 0.1 \
     --incentive_alpha 1.0 \
     --incentive_beta 0.5 \
-    --incentive_gamma 0.5 \
+    --incentive_gamma 0.0 \
+    --fixed_participation_cost 0 \
+    --privacy_opportunity_cost 0 \
     --round_budget 100 \
     --total_budget 10000 \
     --carbon_mode periodic \
     --cost_mode uniform \
     --availability_mode uniform \
     --selection_rule fptas \
+    --min_selected_clients 0 \
+    --min_model_coverage 0 \
     --platform_value_max 100 \
     --saturation_xi 10 \
     --platform_carbon_weight 1.0 \
@@ -298,7 +304,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_v1 \
+    --experiment_name s2_main_core_theory_aligned_v3 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -324,19 +330,24 @@ python ./run_incentive_benchmark_suite.py \
     --bz 64 \
     --lr 0.05 \
     --lr_scheduler multi_step \
+    --lr_schedule_clock global_round \
     --log_freq 1 \
     --device cuda \
     --optimizer sgd \
     --sampling_rate 0.1 \
     --incentive_alpha 1.0 \
     --incentive_beta 0.5 \
-    --incentive_gamma 0.5 \
+    --incentive_gamma 0.0 \
+    --fixed_participation_cost 0 \
+    --privacy_opportunity_cost 0 \
     --round_budget 100 \
     --total_budget 10000 \
     --carbon_mode periodic \
     --cost_mode uniform \
     --availability_mode uniform \
     --selection_rule fptas \
+    --min_selected_clients 0 \
+    --min_model_coverage 0 \
     --platform_value_max 100 \
     --saturation_xi 10 \
     --platform_carbon_weight 1.0 \
@@ -356,7 +367,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_extended_v1 \
+    --experiment_name s2_main_extended_theory_aligned_v3 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -406,26 +417,28 @@ python -m pytest tests/test_dynamic_client_selection.py::test_cardinality_knapsa
 python -m pytest tests/test_dynamic_client_selection.py::test_adaptive_epsilon_imposes_uniform_additive_error_target -q -p no:cacheprovider --basetemp /tmp/dicfl_adaptive_epsilon
 ```
 
-## 9. S5 公平机制二乘二分解
+## 9. S5 资格条件参与公平
+
+当前机制不包含公平支付项，`incentive_gamma` 仅为兼容参数并固定为零。下列实验只改变最低资格条件参与率：
 
 ```bash
 cd "$PROJECT_DIR"
 cases=(
-  "none 0 0"
-  "payment_only 0.5 0"
-  "queue_only 0 0.05"
-  "full 0.5 0.05"
+  "none 0"
+  "r002 0.02"
+  "r005 0.05"
+  "r010 0.10"
 )
 
 for item in "${cases[@]}"; do
-    read -r name gamma rate <<< "$item"
+    read -r name rate <<< "$item"
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
         --seeds "1234,2024,3407,45231,9876" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
-        --incentive_gamma "$gamma" \
+        --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
         --cost_mode uniform \
         --availability_mode uniform \
@@ -435,6 +448,8 @@ for item in "${cases[@]}"; do
         --average_budget 100
 done
 ```
+
+分析时以 `eligibility_conditioned_rate` 为主要公平指标，并同步核验 `eligible`、`eligible_clients` 与 `eligibility_count`。`availability_conditioned_rate` 只保留为旧口径诊断，不能把 IR 或支付/预算不可行轮次记为机制拒绝。
 
 ## 10. S6 组件消融
 
@@ -457,7 +472,7 @@ for ablation in none no_carbon_penalty no_data_reward no_individual_rationality 
 done
 ```
 
-其中 `no_fairness` 在论文中报告为 `DICFL w/o fairness`。
+其中 `no_fairness` 在论文中报告为 `DICFL w/o fairness`，其含义仅为移除资格条件参与队列，支付函数保持不变。
 
 ## 11. S7 参数灵敏度
 
@@ -500,25 +515,12 @@ for alpha in 0.1 0.5 1.0 2.0; do
 done
 ```
 
-### 11.3 公平强度与最低参与率
+### 11.3 最低资格条件参与率
+
+`incentive_gamma` 固定为零，仅考察 `r_min`：
 
 ```bash
 cd "$PROJECT_DIR"
-for gamma in 0.0 0.25 0.5 1.0; do
-    python ./run_incentive_benchmark_suite.py \
-        --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
-        --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
-        --device cuda \
-        --incentive_gamma "$gamma" \
-        --min_participation_rate 0.05 \
-        --cost_mode uniform \
-        --availability_mode uniform \
-        --experiment_name "s7_phi_${gamma}" \
-        --skip_analysis
-done
-
 for rate in 0.0 0.02 0.05 0.1; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
@@ -526,7 +528,7 @@ for rate in 0.0 0.02 0.05 0.1; do
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
-        --incentive_gamma 0.5 \
+        --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
         --cost_mode uniform \
         --availability_mode uniform \
@@ -632,7 +634,7 @@ AutoDL 断开网页终端后，前台进程可能中断。正式长实验建议�
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_v1.log 2>&1 &
-echo $! > server_logs/s2_main_core_v1.pid
-tail -f server_logs/s2_main_core_v1.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_theory_aligned_v3.log 2>&1 &
+echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
+tail -f server_logs/s2_main_core_theory_aligned_v3.log
 ```

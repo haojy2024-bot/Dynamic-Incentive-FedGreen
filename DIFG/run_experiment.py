@@ -204,6 +204,8 @@ def build_incentive_config(args_):
         min_selected_clients=args_.min_selected_clients,
         min_model_coverage=args_.min_model_coverage,
         lr_schedule_clock=args_.lr_schedule_clock,
+        fixed_participation_cost=args_.fixed_participation_cost,
+        privacy_opportunity_cost=args_.privacy_opportunity_cost,
     )
 
 
@@ -253,6 +255,8 @@ def configure_clients_for_incentives(clients, config, seed):
             p_min=config.p_min,
             p_max=config.p_max,
             private_cost=private_cost,
+            fixed_participation_cost=config.fixed_participation_cost,
+            privacy_opportunity_cost=config.privacy_opportunity_cost,
             data_value=float(data_value),
             base_carbon_intensity=base_carbon,
             carbon_group=carbon_group,
@@ -354,6 +358,8 @@ def _build_data_artifacts(
             "client_rng_seed": getattr(client, "dynamic_rng_seed", None),
             "data_value": client.data_value,
             "private_cost": client.private_cost,
+            "fixed_participation_cost": client.fixed_participation_cost,
+            "privacy_opportunity_cost": client.privacy_opportunity_cost,
             "carbon_group": client.carbon_group,
             "base_carbon_intensity": client.base_carbon_intensity,
             "online_probability": client.online_probability,
@@ -544,6 +550,8 @@ def _experiment_metadata(
         "lyapunov_nu": config.lyapunov_nu,
         "average_budget": config.average_budget_target,
         "min_participation_rate": config.min_participation_rate,
+        "fixed_participation_cost": config.fixed_participation_cost,
+        "privacy_opportunity_cost": config.privacy_opportunity_cost,
         "fptas_epsilon": config.fptas_epsilon,
         "fptas_additive_tolerance": config.fptas_additive_tolerance,
         "adaptive_fptas": int(config.adaptive_fptas),
@@ -589,15 +597,22 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         [min(values) for values in group_counts.values() if values] or [0]
     )
     availability_by_client = {}
+    eligibility_by_client = {}
     selection_by_client = {}
     for row in client_rows:
         client_id = row.get("client_id")
         availability_by_client[client_id] = availability_by_client.get(client_id, 0) + int(row.get("available", 0))
+        eligibility_by_client[client_id] = eligibility_by_client.get(client_id, 0) + int(row.get("eligible", 0))
         selection_by_client[client_id] = selection_by_client.get(client_id, 0) + int(row.get("selected", 0))
     availability_conditioned_rates = [
         selection_by_client.get(client_id, 0) / available
         for client_id, available in availability_by_client.items()
         if available > 0
+    ]
+    eligibility_conditioned_rates = [
+        selection_by_client.get(client_id, 0) / eligible
+        for client_id, eligible in eligibility_by_client.items()
+        if eligible > 0
     ]
     round_selected_counts = [int(row.get("selected_clients", 0)) for row in global_rows]
     round_max_selected_p = [float(row.get("max_selected_p", 0.0)) for row in global_rows]
@@ -625,6 +640,7 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "participation_gini": participation_gini(selected_counts),
         "min_group_participation": min_group_participation,
         "min_availability_conditioned_rate": min(availability_conditioned_rates or [0.0]),
+        "min_eligibility_conditioned_rate": min(eligibility_conditioned_rates or [0.0]),
         "final_budget_queue": final.get("budget_queue", 0.0),
         "final_mean_participation_queue": final.get("mean_participation_queue", 0.0),
         "final_cafe_carbon_queue": final.get("cafe_carbon_queue", 0.0),
@@ -660,7 +676,7 @@ def _result_fieldnames():
         "oort_preferred_duration", "oort_pacer_step", "oort_pacer_window",
         "oort_duration_ema", "cafe_utility_weight", "cafe_carbon_budget_ratio",
         "cafe_initial_queue", "min_selected_clients", "min_model_coverage",
-        "lr_schedule_clock",
+        "lr_schedule_clock", "fixed_participation_cost", "privacy_opportunity_cost",
     ]
     global_fields = [
         "round", *metadata_fields, "accuracy", "loss", "train_accuracy", "train_loss",
@@ -673,7 +689,7 @@ def _result_fieldnames():
         "mean_participation_queue_after", "mean_participation_queue", "round_fptas_epsilon",
         "fptas_kappa", "scaled_selection_objective", "selection_objective",
         "core_selection_objective", "realized_selection_objective",
-        "selection_candidates", "available_clients", "feasible_clients",
+        "selection_candidates", "available_clients", "eligible_clients", "feasible_clients",
         "selection_capacity", "effective_round_budget", "solver_payment", "selected_clients",
         "core_selected_clients", "stability_fill_clients", "coverage_anchor_client_id",
         "max_selected_p", "actual_parameter_coverage", "stability_constraints_met",
@@ -696,7 +712,8 @@ def _result_fieldnames():
         "statistical_utility", "estimated_duration", "exploration_bonus",
         "oort_explored", "cafe_marginal_value", "carbon_budget_feasible",
         "participation_queue_before", "participation_queue_after", "participation_queue",
-        "availability_count", "availability_conditioned_rate", "selected_count_before",
+        "eligible", "availability_count", "availability_conditioned_rate",
+        "eligibility_count", "eligibility_conditioned_rate", "selected_count_before",
         "selected_count_after", "selected_count", "selected_by_core_fptas",
         "selected_by_stability_fill", "coverage_anchor",
     ]
@@ -704,7 +721,7 @@ def _result_fieldnames():
         *metadata_fields, "final_accuracy", "final_loss", "total_carbon",
         "carbon_per_accuracy", "total_payment", "mean_client_utility", "platform_utility",
         "social_welfare", "participation_gini", "min_group_participation",
-        "min_availability_conditioned_rate", "final_budget_queue",
+        "min_availability_conditioned_rate", "min_eligibility_conditioned_rate", "final_budget_queue",
         "final_mean_participation_queue", "final_cafe_carbon_queue",
         "cafe_effective_carbon_budget", "cafe_effective_carbon_cost_budget",
         "final_oort_preferred_duration", "empty_rounds", "stability_shortfall_rounds",

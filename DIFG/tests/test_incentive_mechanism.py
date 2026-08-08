@@ -30,6 +30,35 @@ def test_payment_utility_and_budget_filter_inputs_are_consistent():
     assert utility >= 0
 
 
+def test_fairness_gamma_does_not_enter_paper_aligned_payment():
+    without_gamma = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen", alpha=1.0, beta=0.2, gamma=0.0
+    )
+    with_gamma = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen", alpha=1.0, beta=0.2, gamma=10.0
+    )
+    payment_without = green_payment(0.8, 0.5, 0.1, 0.2, 0, without_gamma)
+    payment_with = green_payment(0.8, 0.5, 0.1, 0.2, 100, with_gamma)
+    assert payment_with == payment_without
+
+
+def test_raw_payment_is_not_silently_clipped_and_fixed_costs_enter_ir():
+    config = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen", alpha=0.0, beta=1.0,
+        platform_carbon_weight=2.0,
+    )
+    payment = green_payment(0.0, 0.5, 0.4, 0.2, 0, config)
+    utility = client_utility(
+        payment,
+        private_cost=0.2,
+        p_i=0.5,
+        fixed_participation_cost=0.1,
+        privacy_opportunity_cost=0.2,
+    )
+    assert payment == -0.4
+    assert utility == -0.75
+
+
 def test_carbon_records_follow_p_squared_scaling():
     full = Carbon.carbonEmissionRecords(8, 41, 10, 4, 10, 1, 1, 2000, 6000, 2, [1.0], [65], [0.5])[0]
     half = Carbon.carbonEmissionRecords(8, 41, 10, 4, 10, 1, 1, 2000, 6000, 2, [0.5], [65], [0.5])[0]

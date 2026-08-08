@@ -1,6 +1,6 @@
 # DICFL 实验手册
 
-本手册用于将论文当前版本中的系统模型、动态绿色支付、客户端最优训练强度响应、动态客户端选择以及长期预算与参与公平机制，转化为可复现、可检验的实验流程。论文依据为 [9.docx](../写作/9.docx) 以及 [4.4_动态客户端选择规则.md](../写作/4.4_动态客户端选择规则.md)。所有正式实验均从 `DIFG` 目录启动：
+本手册用于将论文当前版本中的系统模型、动态绿色支付、客户端最优训练强度响应、动态客户端选择以及长期预算与参与公平机制，转化为可复现、可检验的实验流程。理论与符号以当前文稿 [10.docx](../写作/10.docx) 为准；所有正式实验均从 `DIFG` 目录启动：
 
 若实验在 AutoDL 或其他 Linux 远程服务器上运行，直接使用 [EXPERIMENTS_AUTODL.md](EXPERIMENTS_AUTODL.md) 中的 Bash 命令；本手册中的 PowerShell 命令仅作为 Windows 本地参考。
 
@@ -19,8 +19,8 @@ Set-Location C:\Users\Hao\Documents\Codex\Dynamic-Incentive-FedGreen\DIFG
 | RQ1：DICFL 是否改善模型性能与物理碳排放之间的权衡 | 公式（15）、式（27）至式（30） | 四个外部基线与一个本文方法 | 固定轮数精度、总物理碳排放、精度目标达成率、达到目标所需碳排放、Pareto 图 |
 | RQ2：支付规则是否形成可解释的客户端响应与个体理性闭环 | 式（17）至式（19）、候选集式（33） | 完整机制与去数据奖励、去碳惩罚、去个体理性版本 | 候选训练强度、候选支付、候选效用、IR 通过率、选择率和分组结果 |
 | RQ3：主选择算法的最优性来源是否得到经验支持 | 问题（38）、命题1 | 精确线性背包、FPTAS、收益密度排序、概率选择 | 线性目标最优差距、精确非线性单轮目标差距、可行率、运行时间、命题1误差界核验 |
-| RQ4：预算和可用性感知参与队列是否产生预期的长期行为 | 式（35）至式（37）、命题2 | 固定精度与自适应精度、不同预算节奏、不同最低参与率 | 预算队列、客户端参与队列、条件选择率缺口、时间平均支付、队列终值与训练长度之比 |
-| RQ5：公平补偿的收益与代价是什么 | 支付公平项与参与队列 | 无公平、仅支付补偿、仅参与队列、二者同时启用 | 参与 Gini、最低条件选择率、组别覆盖、总碳、总支付、精度和平台效用 |
+| RQ4：预算和资格条件参与队列是否产生预期的长期行为 | 式（35）至式（37）、命题2 | 固定精度与自适应精度、不同预算节奏、不同最低参与率 | 预算队列、客户端参与队列、资格条件选择率缺口、时间平均支付、队列终值与训练长度之比 |
+| RQ5：公平选择约束的收益与代价是什么 | 资格条件参与队列 | 无参与公平与不同最低资格条件参与率 | 参与 Gini、最低资格条件选择率、组别覆盖、总碳、总支付、精度和平台效用 |
 | RQ6：结论是否对机制参数和异构环境稳健 | 第4.5节和第5章 | 参数灵敏度与异构性压力测试 | 均值、标准差、配对差异、置信区间和失效边界 |
 
 实验不得把“DICFL 在某个指标上必须优于所有基线”写成验收条件。正式验收首先检查运行完整性、约束可行性和统计协议是否满足，然后如实报告性能方向和不确定性。
@@ -45,18 +45,18 @@ Set-Location C:\Users\Hao\Documents\Codex\Dynamic-Incentive-FedGreen\DIFG
 | 独立预实验种子 | `777`，不得并入正式统计 |
 | 通信轮数 | 初始为 `100`，按数据集预实验冻结 |
 | 本地训练 | `local_steps=1`，`bz=64` |
-| 优化器 | `sgd`，初始学习率 `0.05`，`multi_step` 调度 |
+| 优化器 | `sgd`，初始学习率 `0.05`，`multi_step` 调度，`lr_schedule_clock=global_round` |
 | 客户端采样率 | `0.1` |
 | 训练强度区间 | `p_min=0.2`，`p_max=1.0` |
-| 支付参数 | `t_0=0`，`alpha=1.0`，`beta=0.5`，`phi=0.5` |
+| 支付参数 | `t_0=0`，`alpha=1.0`，`beta=0.5`；主协议 `F_i=H_i=0` |
 | 平台参数 | `V_max=100`，`xi=10`，`mu=1.0`，`nu=1.0` |
 | 预算 | 单轮硬预算 `100`，总预算 `10000`，平均预算节奏 `b=100` |
-| 公平目标 | 可用条件下最低选择率 `0.05` |
+| 公平目标 | IR 与支付/预算可行的资格条件下最低选择率 `0.05` |
 | 主选择算法 | 自适应 FPTAS，`bar_epsilon_a=0.1`，`c_app=10` |
 | 动态环境 | `carbon_mode=periodic`，成本和可用性异构 |
 | 最大客户端数 | `200`，实际数量由数据任务数进一步限制 |
 
-代码参数 `--incentive_gamma` 对应论文中的公平支付系数 \(\phi\)。论文中的数据异构参数必须记为 \(\alpha_{\mathrm{Dir}}\)，避免与支付函数的数据贡献系数 \(\alpha\) 混淆。
+当前支付严格采用未截断形式 `T0 + alpha*d_i*p_i - beta*C_i(p_i)`；客户端效用再扣除可选固定参与成本 `F_i` 和隐私/机会成本 `H_i`。`--incentive_gamma` 仅为旧命令兼容参数，当前实现忽略该值，正式实验固定为 `0.0`，不得再解释为公平支付系数。论文中的数据异构参数必须记为 \(\alpha_{\mathrm{Dir}}\)，避免与支付函数的数据贡献系数 \(\alpha\) 混淆。
 
 支付参数必须满足论文和代码共同要求 `0 <= beta < mu`。因此，当 `mu=1.0` 时，论文第5章原拟使用的 `beta=1.0` 和 `beta=2.0` 不可作为合法设置。正式灵敏度实验采用 `beta/mu` 的相对刻度，并保持 `mu=1.0`。
 
@@ -205,7 +205,9 @@ python .\run_incentive_benchmark_suite.py `
 
 ## 7. S2：端到端主对比
 
-修复版 DICFL 使用 `fptas_stable`：先由 FPTAS 产生正漂移价值核心集合，再按“漂移价值降序、支付升序、客户端 ID 升序”加入覆盖锚点与最低客户端数补齐项。补齐允许非正漂移候选，但始终受在线、容量、IR、单客户端预算和累计轮预算约束；不可同时满足时记录 `stability_shortfall`。FPTAS 近似诊断仅对应 `core_selection_objective`，稳定处理后的实际目标记录为 `realized_selection_objective`，不得把前者的近似结论扩展至最终集合。
+论文对齐版 DICFL 使用纯 `fptas` 求解当轮漂移加惩罚线性子问题，不再以最低客户端数或最低模型覆盖率强制补齐集合。因此正式主实验固定 `min_selected_clients=0`、`min_model_coverage=0`；若某轮没有正漂移价值且可行的候选，允许产生空轮并据实记录。旧 `fptas_stable` 只保留用于复现历史诊断，不进入论文主方法、主表或理论最优性证据。
+
+机制本身允许空轮，但论文对齐版 25 轮预实验将“无空轮”作为训练可用性门禁。门禁失败时只能在独立预实验中调整效用尺度或其他预注册参数并重新冻结协议，不得通过 Stable 强制补齐掩盖目标函数不选择客户端的问题。
 
 ### 7.1 正式比较方法
 
@@ -217,7 +219,7 @@ python .\run_incentive_benchmark_suite.py `
 | 外部基线 | `Oort` | 代表数据效用与系统能力导向的客户端选择 |
 | 外部基线 | `FedGreen` | 代表碳感知训练强度或模型规模适配，不包含支付机制 |
 | 外部基线 | `CAFE` | 代表碳预算约束下的动态组合选择 |
-| 本文方法 | `DICFL`（代码名：`Fair-Incentive-FedGreen`） | 动态绿色支付、客户端训练强度响应、个体理性、预算约束、FPTAS 选择与可用性感知公平修正 |
+| 本文方法 | `DICFL`（代码名：`Fair-Incentive-FedGreen`） | 动态绿色支付、客户端训练强度响应、个体理性、预算约束、FPTAS 选择与资格条件参与队列 |
 
 `FjORD`、`LowCarbon-First`、`DataValue-First` 和 `CarbonAware-Selection` 不进入正式主结果表。其中，`FjORD` 可用于检验动态模型规模的独立作用，其余三种方法可作为机制诊断或消融参考。它们的结果不得被表述为四个外部基线的一部分。
 
@@ -235,6 +237,8 @@ Oort 和 CAFE 还必须分别完成单元测试，验证其选择结果只包含
 
 通过第7.1节门禁后，以下命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行，其中四个为外部基线，一个为本文方法 DICFL：
 
+当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 10 个模式 2.4 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 生成五方法同版本的 50 个正式运行，是最终主表入口。两者均采用论文对齐机制；前者适合先验证 DICFL，后者用于投稿主比较。
+
 ```powershell
 python .\run_incentive_benchmark_suite.py `
     --datasets "emnist,cifar10" `
@@ -245,19 +249,24 @@ python .\run_incentive_benchmark_suite.py `
     --bz 64 `
     --lr 0.05 `
     --lr_scheduler multi_step `
+    --lr_schedule_clock global_round `
     --log_freq 1 `
     --device cuda `
     --optimizer sgd `
     --sampling_rate 0.1 `
     --incentive_alpha 1.0 `
     --incentive_beta 0.5 `
-    --incentive_gamma 0.5 `
+    --incentive_gamma 0.0 `
+    --fixed_participation_cost 0 `
+    --privacy_opportunity_cost 0 `
     --round_budget 100 `
     --total_budget 10000 `
     --carbon_mode periodic `
     --cost_mode uniform `
     --availability_mode uniform `
     --selection_rule fptas `
+    --min_selected_clients 0 `
+    --min_model_coverage 0 `
     --platform_value_max 100 `
     --saturation_xi 10 `
     --platform_carbon_weight 1.0 `
@@ -277,7 +286,8 @@ python .\run_incentive_benchmark_suite.py `
     --cafe_initial_queue 0.1 `
     --max_clients 200 `
     --results_root experiment_results `
-    --experiment_name s2_main_core_v1 `
+    --experiment_name s2_main_core_theory_aligned_v3 `
+    --skip_analysis `
     -- `
     --local_steps 1 `
     --p_min 0.2 `
@@ -291,7 +301,7 @@ python .\run_incentive_benchmark_suite.py `
 
 ### 7.3 扩展数据集
 
-在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_v1`。扩展实验继续使用同一五个种子、四个外部基线和一个本文方法，共 50 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
+在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_theory_aligned_v3`。扩展实验继续使用同一五个种子、四个外部基线和一个本文方法，共 50 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
 
 ## 8. S3：客户端响应、支付与个体理性
 
@@ -380,23 +390,23 @@ foreach ($rule in $rules) {
 
 ## 10. S5：预算、公平与命题2的长期行为
 
-### 10.1 公平机制的二乘二分解
+### 10.1 资格条件参与公平
 
-支付公平项和参与队列在论文中承担不同作用，应使用二乘二实验分开识别：
+当前机制只通过参与虚拟队列实施公平选择，不再通过支付项补偿历史低参与客户端。实验以最低资格条件参与率为单一处理因素：
 
 | 条件 | `incentive_gamma` | `min_participation_rate` | 含义 |
 | --- | ---: | ---: | --- |
-| 无公平 | 0 | 0 | 支付和平台选择均无公平修正 |
-| 仅公平支付 | 0.5 | 0 | 只改变效用、候选资格和支付成本 |
-| 仅参与队列 | 0 | 0.05 | 只改变平台漂移加惩罚价值 |
-| 完整公平机制 | 0.5 | 0.05 | 两种通道同时启用 |
+| 无参与公平 | 0 | 0 | 不启用参与队列修正 |
+| 低公平目标 | 0 | 0.02 | 资格条件最低选择率为 0.02 |
+| 主公平目标 | 0 | 0.05 | 资格条件最低选择率为 0.05 |
+| 高公平目标 | 0 | 0.10 | 资格条件最低选择率为 0.10 |
 
 ```powershell
 $cases = @(
-    @{Name="none"; Gamma=0.0; Rate=0.0},
-    @{Name="payment_only"; Gamma=0.5; Rate=0.0},
-    @{Name="queue_only"; Gamma=0.0; Rate=0.05},
-    @{Name="full"; Gamma=0.5; Rate=0.05}
+    @{Name="none"; Rate=0.0},
+    @{Name="r002"; Rate=0.02},
+    @{Name="r005"; Rate=0.05},
+    @{Name="r010"; Rate=0.10}
 )
 foreach ($case in $cases) {
     python .\run_incentive_benchmark_suite.py `
@@ -405,7 +415,7 @@ foreach ($case in $cases) {
         --mechanisms "Fair-Incentive-FedGreen" `
         --n_rounds 100 `
         --device cuda `
-        --incentive_gamma $case.Gamma `
+        --incentive_gamma 0.0 `
         --min_participation_rate $case.Rate `
         --cost_mode uniform `
         --availability_mode uniform `
@@ -415,7 +425,7 @@ foreach ($case in $cases) {
 }
 ```
 
-公平性必须按客户端可用条件计算。离线轮次不得进入客户端的参与机会分母。至少报告参与 Gini、最低可用条件选择率、各碳组平均选择率、从未被选客户端比例、总支付、总碳和最终精度。
+公平性的主要分母必须是客户端当轮已经在线、满足 IR 且支付与预算可行的资格轮次。离线、IR 不可行或支付/预算不可行的轮次不得被记为机制拒绝；`availability_conditioned_rate` 仅作为旧口径诊断。至少报告参与 Gini、最低资格条件选择率、资格客户端数、各碳组平均选择率、从未被选客户端比例、总支付、总碳和最终精度。
 
 ### 10.2 长期队列实验
 
@@ -425,13 +435,13 @@ foreach ($case in $cases) {
 
 1. \(Z(L)/L\) 与每个 \(Y_i(L)/L\) 随训练长度的变化。
 2. 时间平均支付相对 \(b\) 的偏差。
-3. 每个客户端的可用条件选择率相对 \(r_i^{\min}\) 的缺口。
+3. 每个客户端的资格条件选择率相对 \(r_i^{\min}\) 的缺口。
 4. 预算队列和参与队列的时间平均值、最大值和末值。
 5. 精度、碳排放和公平性随 \(\nu\) 的权衡。
 
 对于长度为 \(L\) 的长期轨迹，必须同步设置 `total_budget >= L * average_budget`，并保证 `round_budget >= average_budget`。例如，`L=10000` 且 `b=75` 时，总预算至少设为 `750000`。若仍沿用 100 轮主实验的总预算 `10000`，后期预算耗尽将破坏命题2所分析的固定预算节奏条件。
 
-在运行前必须验证经验可行性条件。至少检查 \(\sum_i r_i^{\min}\bar e_i\leq M\)，并确认 IR 与预算过滤后仍存在带严格余量的可行参与策略。若该条件不成立，队列增长是设置不可行的信号，不能归因于算法失败，也不能用于支持命题2。
+在运行前必须验证经验可行性条件。至少检查 \(\sum_i r_i^{\min}\bar q_i\leq M\)，其中 \(\bar q_i\) 是客户端成为资格候选的经验频率；并确认 IR 与支付/预算过滤后仍存在带严格余量的可行参与策略。若该条件不成立，队列增长是设置不可行的信号，不能归因于算法失败，也不能用于支持命题2。
 
 当前仓库记录了全部队列字段，但尚无独立的长时域机制模拟器和严格可行域诊断脚本。完成这两项实现后，才可把长期轨迹作为命题2的经验佐证。
 
@@ -472,7 +482,7 @@ foreach ($ablation in $ablations) {
 | `no_carbon_penalty` | 直接碳激励通道是否必要 | 不能等同于完全无碳核算 |
 | `no_data_reward` | 数据价值通道是否防止纯低碳偏置 | 不能说明数据价值估计本身准确 |
 | `no_individual_rationality` | 强制负效用参与对结果有何影响 | 该版本不是经济可行机制 |
-| `no_fairness`（论文名：`DICFL w/o fairness`） | 同时移除公平支付和参与队列的总效应 | 不能区分两条公平通道，需结合 S5 二乘二实验 |
+| `no_fairness`（论文名：`DICFL w/o fairness`） | 移除资格条件参与队列的作用 | 支付函数保持不变，不能解释为去除支付激励 |
 | `fixed_model_size` | 动态训练强度或模型规模适配是否必要 | 仍可能保留动态客户端选择 |
 | `fixed_carbon` | 轮次级碳变化信息是否必要 | 客户端之间的基础碳组差异仍可能存在 |
 
@@ -523,26 +533,11 @@ foreach ($alpha in $alphas) {
 }
 ```
 
-### 12.3 公平强度与最低参与率
+### 12.3 最低资格条件参与率
 
-先固定最低参与率为 `0.05`，考察 `phi in {0,0.25,0.5,1.0}`；再固定 `phi=0.5`，考察 `r_min in {0,0.02,0.05,0.1}`。报告公平收益相对于额外碳排放、支付和精度变化的配对差异。
+固定 `incentive_gamma=0`，考察 `r_min in {0,0.02,0.05,0.1}`。报告资格条件公平收益相对于碳排放、支付、精度和平台效用变化的配对差异。
 
 ```powershell
-$gammas = @(0.0, 0.25, 0.5, 1.0)
-foreach ($gamma in $gammas) {
-    python .\run_incentive_benchmark_suite.py `
-        --datasets "emnist,cifar10" `
-        --seeds "1234,2024,3407,45231,9876" `
-        --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
-        --device cuda `
-        --incentive_gamma $gamma `
-        --min_participation_rate 0.05 `
-        --cost_mode uniform `
-        --availability_mode uniform `
-        --experiment_name "s7_phi_$gamma"
-}
-
 $rates = @(0.0, 0.02, 0.05, 0.1)
 foreach ($rate in $rates) {
     python .\run_incentive_benchmark_suite.py `
@@ -551,7 +546,7 @@ foreach ($rate in $rates) {
         --mechanisms "Fair-Incentive-FedGreen" `
         --n_rounds 100 `
         --device cuda `
-        --incentive_gamma 0.5 `
+        --incentive_gamma 0.0 `
         --min_participation_rate $rate `
         --cost_mode uniform `
         --availability_mode uniform `
@@ -642,11 +637,11 @@ foreach ($mode in $modes) {
 
 `final_accuracy`、逐轮 `accuracy/test_accuracy` 和对应损失必须按结果包记录的 `evaluation_protocol` 解释。`independent_test_clients` 表示在独立测试客户端上评估；`train_client_holdout` 表示在训练客户端各自的本地留出测试集上加权评估。不同评估协议的结果不得直接合并或比较。
 
-包含 DICFL-Stable 稳定选择、动态宽度覆盖和全局学习率字段的新结果包使用模式版本 2.3；分析脚本仍兼容既有的 2.1/2.2 结果包，但不同模式版本不得合并分析。2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
+论文对齐版结果包使用模式版本 2.4，新增或统一记录资格状态、资格客户端数、资格条件选择率、固定参与成本和隐私/机会成本等字段。分析脚本仍兼容既有的 2.1/2.2/2.3 结果包，但不同模式版本不得合并分析；历史 Stable 2.3 包只作为修复与机制诊断证据。2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
 
 ### 13.2 激励、福利与公平指标
 
-至少报告总支付、平均客户端效用、平台效用、实验社会福利、预算利用率、IR 通过率、参与 Gini、最低可用条件选择率和从未被选客户端比例。平台效用依赖统一效用尺度，只有 `carbon_utility_scale`、`V_max`、`xi` 和 `mu` 相同的运行才可直接比较。
+至少报告总支付、平均客户端效用、平台效用、实验社会福利、预算利用率、IR 通过率、参与 Gini、最低资格条件选择率和从未被选客户端比例。平台效用依赖统一效用尺度，只有 `carbon_utility_scale`、`V_max`、`xi` 和 `mu` 相同的运行才可直接比较。
 
 ### 13.3 理论量与输出字段的对应
 
@@ -660,7 +655,9 @@ foreach ($mode in $modes) {
 | 缩放因子 \(\kappa_t\) | `fptas_kappa` |
 | 预算队列 \(Z(t)\) | `budget_queue_before`, `budget_queue_after` |
 | 参与队列 \(Y_i(t)\) | `participation_queue_before`, `participation_queue_after` |
-| 可用条件选择率 | `availability_conditioned_rate` |
+| 当轮资格指示与资格客户端数 | `eligible`, `eligible_clients`, `eligibility_count` |
+| 资格条件选择率 | `eligibility_conditioned_rate` |
+| 可用条件选择率（旧口径诊断） | `availability_conditioned_rate` |
 | 候选与实现值 | `candidate_*` 与无前缀实现字段 |
 
 ## 14. 统计分析协议
@@ -706,7 +703,7 @@ python .\analyze_incentive_results.py `
 7. 同一比较表内的数据指纹、训练参数和异构场景一致，只有目标机制因素不同。
 8. 固定精度和自适应精度结果具有明确标签，不混合聚合。
 
-`--require_complete` 当前检查实验包结构、任务状态、模式版本与必需文件完整性；预算、IR、碳守恒和命题误差界仍需增加专门验收脚本或在统计脚本中显式检查。
+`--require_complete` 当前检查实验包结构、任务状态、模式版本与必需文件完整性。`scripts/validate_dicfl_theory_aligned_gate.py` 已对单个 20–30 轮 DICFL 预实验检查模式 2.4、纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留、IR、支付/轮预算、容量与碳守恒；它不接受多运行正式包。正式包的跨运行预算、IR、碳守恒和命题误差界仍需在统计验收脚本中显式检查。
 
 ## 16. 失败、重跑与归档规则
 
@@ -741,7 +738,7 @@ python .\analyze_incentive_results.py `
 - [ ] 预实验使用独立种子，正式结果使用五个预注册种子。
 - [ ] 主实验、消融、灵敏度和算法最优性实验分别建包。
 - [ ] FPTAS 的经验最优差距、固定精度与自适应精度均有独立记录。
-- [ ] 公平支付与参与队列完成二乘二分解。
+- [ ] 不同最低资格条件参与率完成配对比较，且资格分母定义通过验收。
 - [ ] 严格完整性检查和约束验收全部通过。
 - [ ] 统计表保留配对结构、标准差、置信区间和校正后的检验结果。
 - [ ] 每张论文图均可追溯到规范 CSV 和 `analysis_sources.csv`。

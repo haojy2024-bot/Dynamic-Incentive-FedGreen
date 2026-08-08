@@ -73,6 +73,8 @@ class Client(object):
         self.base_carbon_intensity = carbonIntensity
         self.carbon_group = "unknown"
         self.private_cost = 1.0
+        self.fixed_participation_cost = 0.0
+        self.privacy_opportunity_cost = 0.0
         self.data_value = 1.0
         self.online_probability = 1.0
         self.upload_rate = 41.0
@@ -134,6 +136,8 @@ class Client(object):
             p_min,
             p_max,
             private_cost,
+            fixed_participation_cost,
+            privacy_opportunity_cost,
             data_value,
             base_carbon_intensity,
             carbon_group,
@@ -151,6 +155,8 @@ class Client(object):
         self.p_min = p_min
         self.p_max = p_max
         self.private_cost = private_cost
+        self.fixed_participation_cost = fixed_participation_cost
+        self.privacy_opportunity_cost = privacy_opportunity_cost
         self.data_value = data_value
         self.base_carbon_intensity = base_carbon_intensity
         self.carbonIntensity = base_carbon_intensity

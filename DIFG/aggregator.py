@@ -170,6 +170,7 @@ class Aggregator(ABC):
         self.budget_queue = 0.0
         self.participation_queues = {client.clientID: 0.0 for client in self.clients}
         self.availability_counts = {client.clientID: 0 for client in self.clients}
+        self.eligibility_counts = {client.clientID: 0 for client in self.clients}
         self.round_selection_diagnostics = {}
         self.round_omega = 0.0
         self.round_budget_queue_before = 0.0
@@ -543,10 +544,14 @@ class FjordAggregator(Aggregator):
             physical_carbon = communication_carbon + computation_carbon
             carbon_cost = physical_carbon * config.carbon_utility_scale
             contribution = client.data_value * p_i
-            private_cost_term = client.private_cost * (p_i ** 2)
+            fixed_participation_cost = getattr(client, "fixed_participation_cost", 0.0)
+            privacy_opportunity_cost = getattr(client, "privacy_opportunity_cost", 0.0)
+            private_cost_term = (
+                client.private_cost * (p_i ** 2)
+                + fixed_participation_cost
+                + privacy_opportunity_cost
+            )
             fairness_bonus = 0.0
-            if config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness:
-                fairness_bonus = config.gamma / np.sqrt(1.0 + client.selected_count)
             payment = 0.0
             if config.mechanism in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}:
                 payment = green_payment(
@@ -557,7 +562,13 @@ class FjordAggregator(Aggregator):
                     client.selected_count,
                     config
                 )
-            utility = client_utility(payment, client.private_cost, p_i)
+            utility = client_utility(
+                payment,
+                client.private_cost,
+                p_i,
+                fixed_participation_cost,
+                privacy_opportunity_cost,
+            )
             linearized_value = linearized_green_value(
                 contribution,
                 carbon_cost,
@@ -582,6 +593,8 @@ class FjordAggregator(Aggregator):
                 "data_value": client.data_value,
                 "carbon_intensity": client.carbonIntensity,
                 "private_cost": client.private_cost,
+                "fixed_participation_cost": fixed_participation_cost,
+                "privacy_opportunity_cost": privacy_opportunity_cost,
                 "private_cost_term": private_cost_term,
                 "payment": payment,
                 "utility": utility,
@@ -630,9 +643,8 @@ class FjordAggregator(Aggregator):
             candidate_records.append(record)
 
         if not config.uses_fptas:
-            fairness_enabled = config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness
             if config.mechanism not in {"Oort", "CAFE"}:
-                scores = green_scores(candidate_records, config.epsilon, fairness_enabled=fairness_enabled)
+                scores = green_scores(candidate_records, config.epsilon, fairness_enabled=False)
                 for record, score in zip(candidate_records, scores):
                     record["green_score"] = score
                     record["selection_score"] = score
@@ -664,6 +676,10 @@ class FjordAggregator(Aggregator):
         self.round_selection_diagnostics = {
             "candidate_count": len(candidate_records),
             "available_count": len(candidate_records),
+            "eligible_count": sum(
+                record["ir_feasible"] and record["budget_feasible"]
+                for record in candidate_records
+            ),
             "feasible_count": sum(record["solver_feasible"] for record in candidate_records),
             "max_items": self.n_clients_per_round,
             "effective_budget": round_budget,
@@ -751,6 +767,7 @@ class FjordAggregator(Aggregator):
             )
             diagnostics["effective_budget"] = round_budget
             diagnostics["available_count"] = len(candidate_records)
+            diagnostics["eligible_count"] = len(feasible_records)
             diagnostics["feasible_count"] = sum(
                 record["solver_feasible"] for record in candidate_records
             )
@@ -963,6 +980,7 @@ class FjordAggregator(Aggregator):
     def _build_round_client_records(self, candidate_records, selected_records):
         record_by_id = {record["client"].clientID: record for record in candidate_records}
         selected_ids = {record["client"].clientID for record in selected_records}
+        eligibility_counts = getattr(self, "eligibility_counts", {})
         rows = []
         for client in self.clients:
             record = record_by_id.get(client.clientID, {})
@@ -970,6 +988,7 @@ class FjordAggregator(Aggregator):
             queue_before = self.round_participation_queues_before.get(client.clientID, 0.0)
             queue_after = self.participation_queues.get(client.clientID, queue_before)
             selected_count_after = client.selected_count
+            eligible = int(record.get("ir_feasible", 0) and record.get("budget_feasible", 0))
             rows.append({
                 "round": self.c_round,
                 "client_id": client.clientID,
@@ -1017,9 +1036,14 @@ class FjordAggregator(Aggregator):
                 "participation_queue_before": queue_before,
                 "participation_queue_after": queue_after,
                 "participation_queue": queue_after,
+                "eligible": eligible,
                 "availability_count": self.availability_counts.get(client.clientID, 0),
                 "availability_conditioned_rate": (
                     selected_count_after / max(self.availability_counts.get(client.clientID, 0), 1)
+                ),
+                "eligibility_count": eligibility_counts.get(client.clientID, 0),
+                "eligibility_conditioned_rate": (
+                    selected_count_after / max(eligibility_counts.get(client.clientID, 0), 1)
                 ),
                 "selected_count_before": selected_count_after - selected,
                 "selected_count_after": selected_count_after,
@@ -1161,16 +1185,26 @@ class FjordAggregator(Aggregator):
                     self.round_total_payment,
                     config.average_budget_target,
                 )
+            record_by_id = {
+                record["client"].clientID: record for record in candidate_records
+            }
             for client in self.clients:
                 client_id = client.clientID
                 available = int(client.current_available)
                 selected = int(client_id in selected_ids)
+                candidate = record_by_id.get(client_id)
+                eligible = int(
+                    candidate is not None
+                    and candidate.get("ir_feasible", 0)
+                    and candidate.get("budget_feasible", 0)
+                )
                 self.availability_counts[client_id] += available
+                self.eligibility_counts[client_id] += eligible
                 if config.fairness_queue_enabled:
                     self.participation_queues[client_id] = update_participation_queue(
                         self.participation_queues[client_id],
                         config.min_participation_rate,
-                        available,
+                        eligible,
                         selected,
                     )
 
@@ -1255,6 +1289,7 @@ class FjordAggregator(Aggregator):
             ),
             "selection_candidates": self.round_selection_diagnostics.get("candidate_count", 0),
             "available_clients": self.round_selection_diagnostics.get("available_count", 0),
+            "eligible_clients": self.round_selection_diagnostics.get("eligible_count", 0),
             "feasible_clients": self.round_selection_diagnostics.get("feasible_count", 0),
             "selection_capacity": self.round_selection_diagnostics.get("max_items", 0),
             "effective_round_budget": self.round_selection_diagnostics.get("effective_budget", 0.0),

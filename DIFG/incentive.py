@@ -74,6 +74,8 @@ class IncentiveConfig:
     min_selected_clients: int = 0
     min_model_coverage: float = 0.0
     lr_schedule_clock: str = "local_update"
+    fixed_participation_cost: float = 0.0
+    privacy_opportunity_cost: float = 0.0
 
     def __post_init__(self):
         if self.mechanism not in INCENTIVE_MECHANISMS:
@@ -108,6 +110,15 @@ class IncentiveConfig:
             raise ValueError("min_selected_clients must be non-negative")
         if not 0 <= self.min_model_coverage <= 1:
             raise ValueError("min_model_coverage must lie in [0, 1]")
+        if self.selection_rule != "fptas_stable" and (
+                self.min_selected_clients > 0 or self.min_model_coverage > 0
+        ):
+            raise ValueError(
+                "minimum-count/model-coverage fill constraints are supported only by the "
+                "compatibility rule fptas_stable"
+            )
+        if self.fixed_participation_cost < 0 or self.privacy_opportunity_cost < 0:
+            raise ValueError("fixed and privacy/opportunity costs must be non-negative")
         if self.lr_schedule_clock not in {"global_round", "local_update"}:
             raise ValueError("lr_schedule_clock must be global_round or local_update")
         if (
@@ -230,17 +241,32 @@ def update_dynamic_carbon(base_carbon_intensity, round_idx, client_id, mode="per
 
 
 def green_payment(data_value, p_i, carbon_intensity, private_cost, selected_count, config):
-    """Return T_i(t) for a candidate response on the common utility scale."""
+    """Return the paper-aligned raw transfer T_i(t).
+
+    Long-term participation fairness is enforced only by the participation
+    deficit queue.  ``selected_count`` and ``config.gamma`` remain in the
+    signature solely so archived experiment code can call this function, but
+    neither term is part of the DICFL payment rule.
+    """
     reward_data = 0.0 if config.no_data_reward else config.alpha * data_value * p_i
     carbon_penalty = 0.0 if config.no_carbon_penalty else config.beta * carbon_intensity
-    fairness = 0.0
-    if config.mechanism == "Fair-Incentive-FedGreen" and not config.no_fairness:
-        fairness = config.gamma / math.sqrt(1.0 + selected_count)
-    return max(0.0, config.payment_base + reward_data - carbon_penalty + fairness)
+    return config.payment_base + reward_data - carbon_penalty
 
 
-def client_utility(payment, private_cost, p_i):
-    return float(payment) - float(private_cost) * (float(p_i) ** 2)
+def client_utility(
+        payment,
+        private_cost,
+        p_i,
+        fixed_participation_cost=0.0,
+        privacy_opportunity_cost=0.0,
+):
+    """Return U_i(t)=T_i(t)-c_i p_i(t)^2-F_i-H_i."""
+    return (
+        float(payment)
+        - float(private_cost) * (float(p_i) ** 2)
+        - float(fixed_participation_cost)
+        - float(privacy_opportunity_cost)
+    )
 
 
 def minmax_normalize(values, epsilon=1e-8):
@@ -314,8 +340,15 @@ def update_budget_queue(queue, round_payment, average_budget):
     return max(0.0, float(queue) + float(round_payment) - float(average_budget))
 
 
-def update_participation_queue(queue, min_rate, available, selected):
-    arrival = float(min_rate) * int(bool(available))
+def update_participation_queue(queue, min_rate, eligible, selected):
+    """Update fairness debt conditional on current-round eligibility.
+
+    Eligibility means the client is available and its conditional response
+    satisfies individual rationality and single-client payment feasibility.
+    An unavailable or infeasible client therefore cannot accumulate debt for
+    service that the mechanism is unable to provide.
+    """
+    arrival = float(min_rate) * int(bool(eligible))
     service = int(bool(selected))
     return max(0.0, float(queue) + arrival - service)
 

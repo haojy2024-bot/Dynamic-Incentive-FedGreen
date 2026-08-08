@@ -99,11 +99,11 @@ def test_adaptive_epsilon_imposes_uniform_additive_error_target():
     assert epsilon * 5 * 20.0 <= 2.0 + 1e-12
 
 
-def test_virtual_queues_follow_budget_and_availability_aware_updates():
+def test_virtual_queues_follow_budget_and_eligibility_aware_updates():
     assert update_budget_queue(2.0, round_payment=5.0, average_budget=4.0) == 3.0
-    assert update_participation_queue(1.0, min_rate=0.2, available=False, selected=False) == 1.0
-    assert update_participation_queue(1.0, min_rate=0.2, available=True, selected=False) == 1.2
-    assert update_participation_queue(1.0, min_rate=0.2, available=True, selected=True) == pytest.approx(0.2)
+    assert update_participation_queue(1.0, min_rate=0.2, eligible=False, selected=False) == 1.0
+    assert update_participation_queue(1.0, min_rate=0.2, eligible=True, selected=False) == 1.2
+    assert update_participation_queue(1.0, min_rate=0.2, eligible=True, selected=True) == pytest.approx(0.2)
 
 
 def test_budget_queue_reduces_high_payment_drift_value():
@@ -165,10 +165,12 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     assert len(selected) <= 2
     assert sum(record["payment"] for record in selected) <= config.round_budget
     assert all(record["utility"] >= 0 for record in selected)
+    assert all(record["fairness_bonus"] == 0.0 for record in records)
     assert all(record["carbon_cost"] == pytest.approx(record["carbon"] * config.carbon_utility_scale) for record in records)
     assert all("linearized_value" in record and "drift_value" in record for record in records)
     assert aggregator.round_selection_diagnostics["epsilon"] <= config.fptas_epsilon
     assert aggregator.round_selection_diagnostics["available_count"] == len(records)
+    assert aggregator.round_selection_diagnostics["eligible_count"] == len(records)
     assert "feasible_count" in aggregator.round_selection_diagnostics
     assert "kappa" in aggregator.round_selection_diagnostics
 
@@ -178,6 +180,7 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     aggregator.round_participation_queues_before = {0: 0.0, 1: 0.5, 2: 1.0}
     aggregator.participation_queues = {0: 0.1, 1: 0.6, 2: 1.1}
     aggregator.availability_counts = {0: 1, 1: 1, 2: 1}
+    aggregator.eligibility_counts = {0: 1, 1: 1, 2: 1}
     aggregator.c_round = 1
     rows = aggregator._build_round_client_records(records, selected)
     unselected_row = next(row for row in rows if not row["selected"])
@@ -185,6 +188,58 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     assert unselected_row["candidate_carbon_cost"] is not None
     assert unselected_row["payment"] == 0.0
     assert unselected_row["participation_queue_before"] != unselected_row["participation_queue_after"]
+    assert unselected_row["eligible"] == 1
+
+
+def test_negative_raw_transfer_is_rejected_before_fptas():
+    aggregator = FjordAggregator.__new__(FjordAggregator)
+    aggregator.incentive_config = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen",
+        selection_rule="fptas",
+        round_budget=10.0,
+        total_budget=100.0,
+        total_rounds=10,
+    )
+    aggregator.n_clients_per_round = 1
+    aggregator.total_payment = 0.0
+    aggregator.round_selection_diagnostics = {}
+    records = [{
+        "client_id": 0,
+        "payment": -0.1,
+        "utility": 0.2,
+        "drift_value": 2.0,
+        "drift_value_positive": 2.0,
+    }]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert selected == []
+    assert records[0]["budget_feasible"] == 0
+    assert records[0]["solver_feasible"] == 0
+
+
+def test_plain_fptas_never_applies_stable_fill_constraints():
+    aggregator = FjordAggregator.__new__(FjordAggregator)
+    aggregator.incentive_config = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen",
+        selection_rule="fptas",
+        round_budget=10.0,
+        total_budget=100.0,
+        total_rounds=10,
+    )
+    aggregator.n_clients_per_round = 5
+    aggregator.total_payment = 0.0
+    aggregator.round_selection_diagnostics = {}
+    records = [
+        _stable_record(0, 0.2, 1.0, 5.0),
+        _stable_record(1, 0.8, 1.0, -1.0),
+        _stable_record(2, 0.8, 1.0, -2.0),
+    ]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert [record["client_id"] for record in selected] == [0]
+    assert aggregator.round_selection_diagnostics["stability_fill_count"] == 0
 
 
 def _stable_record(client_id, p_i, payment, drift):

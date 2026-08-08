@@ -95,8 +95,9 @@ def test_protocol_rejects_empty_independent_test_clients():
 
 def test_protocol_field_is_part_of_new_canonical_schema():
     global_fields, _, summary_fields = _result_fieldnames()
-    assert SCHEMA_VERSION == "2.3"
+    assert SCHEMA_VERSION == "2.4"
     assert "2.1" in SUPPORTED_SCHEMA_VERSIONS
     assert "2.2" in SUPPORTED_SCHEMA_VERSIONS
+    assert "2.3" in SUPPORTED_SCHEMA_VERSIONS
     assert "evaluation_protocol" in global_fields
     assert "evaluation_protocol" in summary_fields

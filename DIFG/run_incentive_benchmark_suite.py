@@ -100,6 +100,10 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
         str(args.incentive_beta),
         "--incentive_gamma",
         str(args.incentive_gamma),
+        "--fixed_participation_cost",
+        str(args.fixed_participation_cost),
+        "--privacy_opportunity_cost",
+        str(args.privacy_opportunity_cost),
         "--round_budget",
         str(args.round_budget),
         "--total_budget",
@@ -307,7 +311,9 @@ def parse_args():
     parser.add_argument("--sampling_rate", type=float, default=0.1)
     parser.add_argument("--incentive_alpha", type=float, default=1.0)
     parser.add_argument("--incentive_beta", type=float, default=0.5)
-    parser.add_argument("--incentive_gamma", type=float, default=0.5)
+    parser.add_argument("--incentive_gamma", type=float, default=0.0)
+    parser.add_argument("--fixed_participation_cost", type=float, default=0.0)
+    parser.add_argument("--privacy_opportunity_cost", type=float, default=0.0)
     parser.add_argument("--round_budget", type=float, default=100.0)
     parser.add_argument("--total_budget", type=float, default=10000.0)
     parser.add_argument("--carbon_mode", default="periodic")

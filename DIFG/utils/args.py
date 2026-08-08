@@ -212,7 +212,7 @@ def parse_args(args_list=None):
     )
     parser.add_argument(
         "--incentive_gamma",
-        help="fairness compensation coefficient gamma",
+        help="deprecated compatibility parameter; DICFL fairness is queue-based and this value is ignored",
         type=float,
         default=0.0
     )
@@ -233,6 +233,18 @@ def parse_args(args_list=None):
         help="fixed participation subsidy",
         type=float,
         default=0.0
+    )
+    parser.add_argument(
+        "--fixed_participation_cost",
+        help="client fixed participation cost F_i used by utility and IR filtering",
+        type=float,
+        default=0.0,
+    )
+    parser.add_argument(
+        "--privacy_opportunity_cost",
+        help="client privacy/opportunity cost H_i used by utility and IR filtering",
+        type=float,
+        default=0.0,
     )
     parser.add_argument(
         "--p_min",
@@ -314,7 +326,7 @@ def parse_args(args_list=None):
     )
     parser.add_argument(
         "--min_participation_rate",
-        help="minimum selection rate conditional on client availability",
+        help="minimum selection rate conditional on availability and IR/payment eligibility",
         type=float,
         default=0.05
     )
