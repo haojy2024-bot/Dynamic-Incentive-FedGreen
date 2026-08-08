@@ -235,7 +235,7 @@ bash scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh 2>&1 | tee server_lo
 
 该脚本依次执行全量测试、EMNIST seed 777 的 25 轮预实验、模式 2.4 自动门禁检查，以及 EMNIST/CIFAR-10 五随机种子的正式 DICFL 重跑。门禁要求纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留，并核验 IR、支付/预算约束与碳守恒；任何一步失败都会停止，正式实验不会启动。若因空轮失败，只能在独立预实验中调整效用尺度等参数后重新冻结协议，不能改用 Stable 强制补齐。新实验名为 `s2_main_core_dicfl_theory_aligned_v3`，仍使用 `--skip_analysis`，下载结果包后在本地分析。
 
-上述专用脚本产生 `2 datasets x 5 seeds x 1 method = 10` 个正式运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。如需形成严格同版本五方法主表，应改运行下方 `autodl_s2_main_core.sh`，产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行。
+上述专用脚本产生 `2 datasets x 5 seeds x 1 method = 10` 个正式运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。如需形成严格同版本五方法主表，应改运行下方 `autodl_s2_main_core.sh`；该脚本也会先执行全量测试和独立的 25 轮 DICFL 门禁，通过后再产生 `2 datasets x 5 seeds x 5 methods = 50` 个正式运行。
 
 在 tmux 中不要直接粘贴很长的多行命令，也不要粘贴 Markdown 代码块标记 ```bash 和 ```。推荐直接运行仓库内置脚本：
 
@@ -254,7 +254,7 @@ echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
 tail -f server_logs/s2_main_core_theory_aligned_v3.log
 ```
 
-以下命令显式展开脚本参数及其零值默认项：
+以下命令显式展开脚本正式运行阶段的参数及其零值默认项；脚本开头的全量测试和 25 轮门禁未在此重复展开：
 
 ```bash
 cd "$PROJECT_DIR"

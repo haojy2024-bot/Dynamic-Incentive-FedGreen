@@ -237,7 +237,7 @@ Oort 和 CAFE 还必须分别完成单元测试，验证其选择结果只包含
 
 通过第7.1节门禁后，以下命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行，其中四个为外部基线，一个为本文方法 DICFL：
 
-当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 10 个模式 2.4 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 生成五方法同版本的 50 个正式运行，是最终主表入口。两者均采用论文对齐机制；前者适合先验证 DICFL，后者用于投稿主比较。
+当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 10 个模式 2.4 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 同样先执行全量测试和独立的 25 轮 DICFL 门禁，门禁通过后生成五方法同版本的 50 个正式运行，是最终主表入口。两者均采用论文对齐机制；前者适合先验证 DICFL，后者用于投稿主比较。
 
 ```powershell
 python .\run_incentive_benchmark_suite.py `

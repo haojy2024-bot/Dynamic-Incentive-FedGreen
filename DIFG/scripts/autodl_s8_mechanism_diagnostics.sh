@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Schema 2.4 diagnostics for the paper-aligned fairness queue.  Stable remains
+# a compatibility control and must not be reported as the paper's main method.
+
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 RESULTS_ROOT="${RESULTS_ROOT:-experiment_results}"
 LOG_DIR="${LOG_DIR:-server_logs}"
@@ -44,6 +47,9 @@ COMMON_ARGS=(
     --sampling_rate 0.1
     --incentive_alpha 1.0
     --incentive_beta 0.5
+    --incentive_gamma 0.0
+    --fixed_participation_cost 0.0
+    --privacy_opportunity_cost 0.0
     --round_budget 100
     --total_budget 10000
     --carbon_mode periodic
@@ -87,23 +93,31 @@ run_experiment() {
 }
 
 run_experiment \
-    s8_diag_fptas_core_clean \
+    s8_diag_queue_off_schema24 \
     --selection_rule fptas \
-    --incentive_gamma 0.5 \
+    --min_selected_clients 0 \
+    --min_model_coverage 0 \
+    --min_participation_rate 0.0
+
+run_experiment \
+    s8_diag_queue_r005_schema24 \
+    --selection_rule fptas \
+    --min_selected_clients 0 \
+    --min_model_coverage 0 \
     --min_participation_rate 0.05
 
 run_experiment \
-    s8_diag_queue_only_clean \
+    s8_diag_queue_r010_schema24 \
     --selection_rule fptas \
-    --incentive_gamma 0.0 \
-    --min_participation_rate 0.05
+    --min_selected_clients 0 \
+    --min_model_coverage 0 \
+    --min_participation_rate 0.10
 
 run_experiment \
-    s8_diag_stable_clean \
+    s8_diag_stable_compat_schema24 \
     --selection_rule fptas_stable \
     --min_selected_clients 5 \
     --min_model_coverage 0.6 \
-    --incentive_gamma 0.5 \
     --min_participation_rate 0.05
 
-echo "All S8 mechanism diagnostic experiments completed."
+echo "All schema 2.4 S8 mechanism diagnostic experiments completed."
