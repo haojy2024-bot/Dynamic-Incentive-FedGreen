@@ -165,6 +165,8 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
     ]
     if args.target_accuracy > 0:
         command.extend(["--target_accuracy", str(args.target_accuracy)])
+    if args.offload_client_models:
+        command.append("--offload_client_models")
     command.extend(extra_args)
     return command
 
@@ -307,6 +309,7 @@ def parse_args():
     parser.add_argument("--lr_schedule_clock", choices=("global_round", "local_update"), default="local_update")
     parser.add_argument("--log_freq", type=int, default=1)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--offload_client_models", action="store_true")
     parser.add_argument("--optimizer", default="sgd")
     parser.add_argument("--sampling_rate", type=float, default=0.1)
     parser.add_argument("--incentive_alpha", type=float, default=1.0)

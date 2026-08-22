@@ -49,12 +49,13 @@ def fjord_average_learners(learners,
     if not average_params and not average_gradients:
         return
 
+    target_device = next(target_learner.model.parameters()).device
     if weights is None:
         n_learners = len(learners)
-        weights = (1 / n_learners) * torch.ones(n_learners, device=learners[0].device)
+        weights = (1 / n_learners) * torch.ones(n_learners, device=target_device)
 
     else:
-        weights = weights.to(learners[0].device)
+        weights = weights.to(target_device)
 
     target_state_dict = target_learner.model.state_dict(keep_vars=True)
     previous_state = {
@@ -83,15 +84,19 @@ def fjord_average_learners(learners,
 
                 if average_params:
                     mask = learner_masks[learner_id][key].to(
-                        device=state_dict[key].device,
-                        dtype=state_dict[key].dtype,
+                        device=target_state_dict[key].device,
+                        dtype=target_state_dict[key].dtype,
                     )
+                    source_value = state_dict[key].data.to(target_state_dict[key].device)
                     coverage_weight += learner_weight * mask
-                    weighted_sum += learner_weight * state_dict[key].data * mask
+                    weighted_sum += learner_weight * source_value * mask
 
                 if average_gradients:
                     if state_dict[key].grad is not None:
-                        target_state_dict[key].grad += weights[learner_id] * state_dict[key].grad.clone()
+                        target_state_dict[key].grad += (
+                            weights[learner_id]
+                            * state_dict[key].grad.detach().to(target_state_dict[key].device)
+                        )
                     elif state_dict[key].requires_grad:
                         warnings.warn(
                             "trying to average_gradients before back propagation,"

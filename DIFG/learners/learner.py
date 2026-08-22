@@ -67,7 +67,35 @@ class Learner:
         self.is_binary_classification = is_binary_classification
         self.last_training_loss = 0.0
 
-        self.model_dim = int(self.get_param_tensor().shape[0])
+        self.model_dim = sum(parameter.numel() for parameter in self.model.parameters())
+
+    def to(self, device):
+        """Move the learner and any optimizer state to ``device`` in place."""
+        target_device = torch.device(device)
+        previous_parameters = list(self.model.parameters())
+        self.model.to(target_device)
+        current_parameters = list(self.model.parameters())
+        parameter_map = {
+            previous: current
+            for previous, current in zip(previous_parameters, current_parameters)
+            if previous is not current
+        }
+        if parameter_map:
+            for group in self.optimizer.param_groups:
+                group["params"] = [
+                    parameter_map.get(parameter, parameter)
+                    for parameter in group["params"]
+                ]
+            for previous, current in parameter_map.items():
+                if previous in self.optimizer.state:
+                    self.optimizer.state[current] = self.optimizer.state.pop(previous)
+        self.criterion.to(target_device)
+        for state in self.optimizer.state.values():
+            for key, value in state.items():
+                if torch.is_tensor(value):
+                    state[key] = value.to(target_device)
+        self.device = target_device
+        return self
 
     def optimizer_step(self):
         """

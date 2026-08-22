@@ -120,6 +120,12 @@ class Aggregator(ABC):
 
         self.global_learners_ensemble = global_learners_ensemble
         self.device = self.global_learners_ensemble.device
+        self.incentive_config = incentive_config
+        self.offload_client_models = bool(
+            incentive_config is not None
+            and getattr(incentive_config, "offload_client_models", False)
+        )
+        self.client_storage_device = torch.device("cpu")
 
         self.log_freq = log_freq
         self.verbose = verbose
@@ -156,12 +162,10 @@ class Aggregator(ABC):
         self.sampled_clients = list()
 
         self.c_round = 0
-        self.write_logs()
 
         self.k = k
         self.cluster_dict = {}
         self.cluster_clients = {}
-        self.incentive_config = incentive_config
         self.round_total_payment = 0.0
         self.total_payment = 0.0
         self.round_client_records = []
@@ -243,6 +247,7 @@ class Aggregator(ABC):
                 self.cafe_effective_carbon_cost_budget
                 / config.carbon_utility_scale
             )
+        self.write_logs()
 
     def _learning_rate_for_round(self, round_number):
         config = self.incentive_config
@@ -271,6 +276,8 @@ class Aggregator(ABC):
         pass
 
     def update_test_clients(self):
+        if getattr(self, "offload_client_models", False):
+            return
         for client in self.test_clients:
             for learner_id, learner in enumerate(client.learners_ensemble):
                 copy_model(target=learner.model, source=self.global_learners_ensemble[learner_id].model)
@@ -303,7 +310,19 @@ class Aggregator(ABC):
 
             for client_id, client in enumerate(clients):
 
-                train_loss, train_acc, test_loss, test_acc = client.write_logs()
+                if getattr(self, "offload_client_models", False):
+                    train_loss, train_acc = self.global_learners_ensemble.evaluate_iterator(
+                        client.val_iterator
+                    )
+                    test_loss, test_acc = self.global_learners_ensemble.evaluate_iterator(
+                        client.test_iterator
+                    )
+                    client.logger.add_scalar("Train/Loss", train_loss, client.counter)
+                    client.logger.add_scalar("Train/Metric", train_acc, client.counter)
+                    client.logger.add_scalar("Test/Loss", test_loss, client.counter)
+                    client.logger.add_scalar("Test/Metric", test_acc, client.counter)
+                else:
+                    train_loss, train_acc, test_loss, test_acc = client.write_logs()
 
                 # print(f"train_loss {train_loss}, train_acc {train_acc}, test_loss {test_loss}, test_acc {test_acc}")
                 if self.verbose > 1:
@@ -506,6 +525,22 @@ class FjordAggregator(Aggregator):
 
 
    # print(end - start)
+
+    def _prepare_offloaded_client(self, client):
+        client.learners_ensemble.to(self.device)
+        for learner_id, learner in enumerate(client.learners_ensemble):
+            copy_model(
+                target=learner.model,
+                source=self.global_learners_ensemble[learner_id].model,
+            )
+            if callable(getattr(learner.optimizer, "set_initial_params", None)):
+                learner.optimizer.set_initial_params(
+                    self.global_learners_ensemble[learner_id].model.parameters()
+                )
+
+    def _release_offloaded_client(self, client):
+        client.learners_ensemble.free_gradients()
+        client.learners_ensemble.to(self.client_storage_device)
 
     def _candidate_records(self):
         config = self.incentive_config
@@ -1123,20 +1158,28 @@ class FjordAggregator(Aggregator):
         carbonIntensity = []
         for record in selected_records:
             client = record["client"]
-            for learner in client.learners_ensemble:
-                model_coverage_masks(learner.model, record["p_i"])
-                learner.model.p = float(record["p_i"])
-            client.current_payment = record["payment"]
-            client.current_utility = record["utility"]
-            client.current_green_score = record["green_score"]
-            client.current_fairness_bonus = record["fairness_bonus"]
-            client.current_carbon = record["carbon"]
-            pArr.append(record["p_i"])
-            energyC.append(client.energyClient)
-            carbonIntensity.append(client.carbonIntensity)
-            start = time.time()
-            client.step()
-            end = time.time()
+            try:
+                if self.offload_client_models:
+                    self._prepare_offloaded_client(client)
+                for learner in client.learners_ensemble:
+                    model_coverage_masks(learner.model, record["p_i"])
+                    learner.model.p = float(record["p_i"])
+                client.current_payment = record["payment"]
+                client.current_utility = record["utility"]
+                client.current_green_score = record["green_score"]
+                client.current_fairness_bonus = record["fairness_bonus"]
+                client.current_carbon = record["carbon"]
+                pArr.append(record["p_i"])
+                energyC.append(client.energyClient)
+                carbonIntensity.append(client.carbonIntensity)
+                start = time.time()
+                client.step(return_updates=False)
+                end = time.time()
+            finally:
+                if self.offload_client_models:
+                    self._release_offloaded_client(client)
+                else:
+                    client.learners_ensemble.free_gradients()
             observed_duration = end - start
             timeArr.append(observed_duration)
             if config is not None and config.mechanism == "Oort":
@@ -1222,7 +1265,8 @@ class FjordAggregator(Aggregator):
                 ))
 
         self._aggregate_selected_records(selected_records)
-        self.update_clients()
+        if not self.offload_client_models:
+            self.update_clients()
 
         self.c_round += 1
         if self.c_round % self.log_freq == 0:
@@ -1314,6 +1358,8 @@ class FjordAggregator(Aggregator):
 
         return tr_acc, tr_round ,test_acc, test_round, timeArr , pArr , energyC , carbonIntensity , []
     def update_clients(self):
+        if self.offload_client_models:
+            return
         for client in self.clients:
             for learner_id, learner in enumerate(client.learners_ensemble):
                 copy_model(learner.model, self.global_learners_ensemble[learner_id].model)

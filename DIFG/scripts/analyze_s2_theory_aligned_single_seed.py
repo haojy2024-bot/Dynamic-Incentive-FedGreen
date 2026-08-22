@@ -1,0 +1,629 @@
+"""Reproducible descriptive audit for the schema-2.4 S2 pilot package.
+
+This script deliberately treats dataset x mechanism x seed as the replicate.
+It does not calculate inferential statistics when only one seed is present.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+from matplotlib.ticker import FuncFormatter
+import numpy as np
+import pandas as pd
+
+
+DISPLAY_NAMES = {"Fair-Incentive-FedGreen": "DICFL"}
+METHOD_ORDER = ["FedAvg-Random", "Oort", "FedGreen", "CAFE", "DICFL"]
+COLORS = {
+    "FedAvg-Random": "#4C78A8",
+    "Oort": "#F58518",
+    "FedGreen": "#54A24B",
+    "CAFE": "#B279A2",
+    "DICFL": "#D62728",
+}
+LINESTYLES = {
+    "FedAvg-Random": "-",
+    "Oort": "--",
+    "FedGreen": "-.",
+    "CAFE": ":",
+    "DICFL": "-",
+}
+RUN_CONFIG_BY_ID: dict[str, dict] = {}
+
+mpl.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans", "sans-serif"],
+    "font.size": 7,
+    "axes.linewidth": 0.8,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "legend.frameon": False,
+    "pdf.fonttype": 42,
+    "svg.fonttype": "none",
+})
+
+
+def _read_runs(package: Path):
+    summaries = []
+    global_frames = []
+    client_frames = []
+    configs = []
+    fingerprints = []
+    for summary_path in package.rglob("summary.csv"):
+        run_dir = summary_path.parent
+        summary = pd.read_csv(summary_path)
+        global_df = pd.read_csv(run_dir / "global_rounds.csv")
+        client_df = pd.read_csv(run_dir / "client_rounds.csv")
+        config = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+        dataset_manifest = json.loads(
+            (run_dir / "data_artifacts" / "dataset_manifest.json").read_text(encoding="utf-8")
+        )
+        summaries.append(summary)
+        global_frames.append(global_df)
+        client_frames.append(client_df)
+        configs.append(config)
+        fingerprints.append(dataset_manifest["partition_fingerprint_sha256"])
+    if not summaries:
+        raise RuntimeError(f"No runs found under {package}")
+    return (
+        pd.concat(summaries, ignore_index=True),
+        pd.concat(global_frames, ignore_index=True),
+        pd.concat(client_frames, ignore_index=True),
+        configs,
+        fingerprints,
+    )
+
+
+def _method_name(series: pd.Series) -> pd.Series:
+    return series.replace(DISPLAY_NAMES)
+
+
+def _target_stats(frame: pd.DataFrame, threshold: float):
+    reached = frame.loc[frame["accuracy"] >= threshold]
+    if reached.empty:
+        return np.nan, np.nan
+    target_round = int(reached.iloc[0]["round"])
+    target_carbon = float(frame.loc[frame["round"] <= target_round, "total_carbon"].sum())
+    return target_round, target_carbon
+
+
+def build_method_summary(summary: pd.DataFrame, global_df: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for (dataset, seed, method), frame in global_df.groupby(["dataset", "seed", "method"]):
+        frame = frame.sort_values("round")
+        summary_row = summary[
+            (summary["dataset"] == dataset)
+            & (summary["seed"] == seed)
+            & (summary["method"] == method)
+        ].iloc[0]
+        round_075, carbon_075 = _target_stats(frame, 0.75)
+        rows.append(
+            {
+                "dataset": dataset,
+                "seed": int(seed),
+                "method": DISPLAY_NAMES.get(method, method),
+                "final_accuracy": float(summary_row["final_accuracy"]),
+                "last10_accuracy_mean": float(frame.tail(10)["accuracy"].mean()),
+                "last10_accuracy_std": float(frame.tail(10)["accuracy"].std(ddof=1)),
+                "mean_round_accuracy": float(frame["accuracy"].mean()),
+                "best_accuracy": float(frame["accuracy"].max()),
+                "final_loss": float(summary_row["final_loss"]),
+                "total_carbon": float(summary_row["total_carbon"]),
+                "computation_carbon": float(frame["computation_carbon"].sum()),
+                "communication_carbon": float(frame["communication_carbon"].sum()),
+                "target_075_round": round_075,
+                "target_075_carbon": carbon_075,
+                "total_payment": float(summary_row["total_payment"]),
+                "budget_utilization": float(summary_row["total_payment"] / summary_row["total_budget"]),
+                "platform_utility": float(summary_row["platform_utility"]),
+                "social_welfare": float(summary_row["social_welfare"]),
+                "participation_gini": float(summary_row["participation_gini"]),
+                "min_eligibility_conditioned_rate": float(
+                    summary_row["min_eligibility_conditioned_rate"]
+                ),
+                "empty_rounds": int(summary_row["empty_rounds"]),
+                "mean_selected_count": float(summary_row["mean_selected_count"]),
+                "max_single_round_accuracy_drop": float(
+                    summary_row["max_single_round_accuracy_drop"]
+                ),
+            }
+        )
+    result = pd.DataFrame(rows)
+    result["method"] = pd.Categorical(result["method"], METHOD_ORDER, ordered=True)
+    return result.sort_values(["dataset", "seed", "method"]).reset_index(drop=True)
+
+
+def build_pairwise_descriptive(method_summary: pd.DataFrame) -> pd.DataFrame:
+    dicfl = method_summary[method_summary["method"] == "DICFL"].iloc[0]
+    rows = []
+    for _, other in method_summary[method_summary["method"] != "DICFL"].iterrows():
+        rows.append(
+            {
+                "comparison": f"DICFL vs {other['method']}",
+                "accuracy_difference_pp": 100 * (dicfl["final_accuracy"] - other["final_accuracy"]),
+                "carbon_difference": dicfl["total_carbon"] - other["total_carbon"],
+                "carbon_reduction_fraction": 1 - dicfl["total_carbon"] / other["total_carbon"],
+                "platform_utility_difference": dicfl["platform_utility"] - other["platform_utility"],
+                "social_welfare_difference": dicfl["social_welfare"] - other["social_welfare"],
+                "participation_gini_difference": dicfl["participation_gini"]
+                - other["participation_gini"],
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _config_arg(run_id: str, key: str, default: float | bool = 0.0):
+    config = RUN_CONFIG_BY_ID.get(str(run_id), {})
+    args = config.get("arguments", {})
+    return args.get(key, default)
+
+
+def _config_run_id(config: dict) -> str | None:
+    run_id = config.get("run_id")
+    if run_id is not None:
+        return str(run_id)
+    run_meta = config.get("run", {})
+    run_id = run_meta.get("run_id") or run_meta.get("result_id")
+    return None if run_id is None else str(run_id)
+
+
+def build_payment_aligned_utility_rounds(
+    global_df: pd.DataFrame, client_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Recompute platform utility with the DICFL transfer rule for every method.
+
+    Native baselines log zero payment because they are not incentive mechanisms.
+    For a like-for-like platform-utility comparison, selected clients in every
+    method are assigned the same raw transfer used by DICFL:
+    T_i = payment_base + alpha*d_i*p_i - beta*candidate_carbon_cost.
+    """
+    selected = client_df[client_df["selected"] == 1].copy()
+    numeric_cols = ["d_i", "p_i", "candidate_carbon_cost", "payment", "round"]
+    for col in numeric_cols:
+        if col in selected.columns:
+            selected[col] = pd.to_numeric(selected[col], errors="coerce")
+    required = selected[["d_i", "p_i", "candidate_carbon_cost"]].notna().all(axis=1)
+    if not required.all():
+        bad = selected.loc[~required, ["run_id", "round", "client_id", "method"]].head(10)
+        raise RuntimeError(f"Selected rows have missing payment inputs:\n{bad}")
+
+    selected["payment_base_aligned"] = selected["run_id"].map(
+        lambda run_id: float(_config_arg(str(run_id), "payment_base", 0.0))
+    )
+    selected["alpha_aligned"] = selected["run_id"].map(
+        lambda run_id: float(_config_arg(str(run_id), "incentive_alpha", 1.0))
+    )
+    selected["beta_aligned"] = selected["run_id"].map(
+        lambda run_id: float(_config_arg(str(run_id), "incentive_beta", 0.0))
+    )
+    selected["no_data_reward_aligned"] = selected["run_id"].map(
+        lambda run_id: bool(_config_arg(str(run_id), "no_data_reward", False))
+    )
+    selected["no_carbon_penalty_aligned"] = selected["run_id"].map(
+        lambda run_id: bool(_config_arg(str(run_id), "no_carbon_penalty", False))
+    )
+    data_reward = selected["alpha_aligned"] * selected["d_i"] * selected["p_i"]
+    carbon_penalty = selected["beta_aligned"] * selected["candidate_carbon_cost"]
+    data_reward = data_reward.where(~selected["no_data_reward_aligned"], 0.0)
+    carbon_penalty = carbon_penalty.where(~selected["no_carbon_penalty_aligned"], 0.0)
+    selected["aligned_payment"] = (
+        selected["payment_base_aligned"] + data_reward - carbon_penalty
+    )
+
+    aligned_payment = (
+        selected.groupby(["run_id", "round"], as_index=False)["aligned_payment"]
+        .sum()
+        .rename(columns={"aligned_payment": "round_payment_aligned"})
+    )
+
+    result = global_df.copy()
+    for col in [
+        "round",
+        "model_benefit",
+        "carbon_cost",
+        "total_carbon",
+        "platform_carbon_weight",
+        "round_payment",
+        "platform_utility",
+        "accuracy",
+    ]:
+        if col in result.columns:
+            result[col] = pd.to_numeric(result[col], errors="coerce")
+    result = result.merge(aligned_payment, on=["run_id", "round"], how="left")
+    result["round_payment_aligned"] = result["round_payment_aligned"].fillna(0.0)
+    if "carbon_cost" not in result.columns:
+        result["carbon_cost"] = result["total_carbon"] * result["carbon_utility_scale"]
+    result["platform_utility_aligned"] = (
+        result["model_benefit"]
+        - result["platform_carbon_weight"] * result["carbon_cost"]
+        - result["round_payment_aligned"]
+    )
+    result["display_method"] = _method_name(result["method"])
+    result = result.sort_values(["dataset", "seed", "display_method", "round"])
+    group_cols = ["dataset", "seed", "display_method"]
+    result["cumulative_platform_utility_aligned"] = result.groupby(
+        group_cols, observed=True
+    )["platform_utility_aligned"].cumsum()
+    result["platform_utility_aligned_rolling_mean_5"] = result.groupby(
+        group_cols, observed=True
+    )["platform_utility_aligned"].transform(
+        lambda values: values.rolling(window=5, min_periods=1).mean()
+    )
+    return result
+
+
+def build_aligned_utility_summary(aligned_rounds: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for (dataset, seed, method), frame in aligned_rounds.groupby(
+        ["dataset", "seed", "display_method"], observed=True
+    ):
+        frame = frame.sort_values("round")
+        rows.append(
+            {
+                "dataset": dataset,
+                "seed": int(seed),
+                "method": method,
+                "aligned_total_payment": float(frame["round_payment_aligned"].sum()),
+                "logged_total_payment": float(frame["round_payment"].sum()),
+                "aligned_platform_utility": float(frame["platform_utility_aligned"].sum()),
+                "logged_platform_utility": float(frame["platform_utility"].sum()),
+                "payment_alignment_delta": float(
+                    frame["round_payment_aligned"].sum() - frame["round_payment"].sum()
+                ),
+                "final_accuracy": float(frame.iloc[-1]["accuracy"]),
+                "best_accuracy": float(frame["accuracy"].max()),
+            }
+        )
+    result = pd.DataFrame(rows)
+    result["method"] = pd.Categorical(result["method"], METHOD_ORDER, ordered=True)
+    return result.sort_values(["dataset", "seed", "method"]).reset_index(drop=True)
+
+
+def build_dicfl_diagnostics(global_df: pd.DataFrame, client_df: pd.DataFrame) -> pd.DataFrame:
+    g = global_df[global_df["method"] == "Fair-Incentive-FedGreen"].copy()
+    c = client_df[client_df["method"] == "Fair-Incentive-FedGreen"].copy()
+    selected = c[c["selected"] == 1]
+    available = c[c["available"] == 1]
+    eligible = c[c["eligible"] == 1]
+    final_clients = c.sort_values("round").groupby("client_id", as_index=False).tail(1)
+    eligible_clients = final_clients[final_clients["eligibility_count"] > 0]
+    lr_by_round = g.set_index("round")["learning_rate"]
+    checks = {
+        "rounds": len(g),
+        "empty_rounds": int((g["selected_clients"] == 0).sum()),
+        "stable_fill_selected": int(g["stability_fill_clients"].sum()),
+        "fairness_bonus_abs_max": float(available["fairness_bonus"].fillna(0).abs().max()),
+        "selected_ir_violations": int((selected["ir_feasible"] != 1).sum()),
+        "selected_budget_violations": int((selected["budget_feasible"] != 1).sum()),
+        "selected_eligibility_violations": int((selected["eligible"] != 1).sum()),
+        "available_client_rounds": len(available),
+        "eligible_client_rounds": len(eligible),
+        "selected_client_rounds": len(selected),
+        "eligibility_rate_among_available": len(eligible) / max(len(available), 1),
+        "selection_rate_among_eligible": len(selected) / max(len(eligible), 1),
+        "selected_p_mean": float(selected["p_i"].mean()),
+        "selected_p_median": float(selected["p_i"].median()),
+        "selected_p_min": float(selected["p_i"].min()),
+        "selected_p_max": float(selected["p_i"].max()),
+        "actual_parameter_coverage_mean": float(g["actual_parameter_coverage"].mean()),
+        "actual_parameter_coverage_min": float(g["actual_parameter_coverage"].min()),
+        "budget_queue_max": float(g["budget_queue"].max()),
+        "participation_queue_mean_final": float(g.iloc[-1]["mean_participation_queue"]),
+        "participation_queue_active_rounds": int((g["mean_participation_queue"] > 0).sum()),
+        "client_rate_min": float(eligible_clients["eligibility_conditioned_rate"].min()),
+        "client_rate_median": float(eligible_clients["eligibility_conditioned_rate"].median()),
+        "client_rate_mean": float(eligible_clients["eligibility_conditioned_rate"].mean()),
+        "clients_below_target_005": int(
+            (eligible_clients["eligibility_conditioned_rate"] < 0.05 - 1e-12).sum()
+        ),
+        "learning_rate_round_50": float(lr_by_round.loc[50]),
+        "learning_rate_round_51": float(lr_by_round.loc[51]),
+        "learning_rate_round_75": float(lr_by_round.loc[75]),
+        "learning_rate_round_76": float(lr_by_round.loc[76]),
+    }
+    return pd.DataFrame({"metric": list(checks), "value": list(checks.values())})
+
+
+def build_quality_report(
+    package: Path,
+    manifest: dict,
+    summary: pd.DataFrame,
+    global_df: pd.DataFrame,
+    client_df: pd.DataFrame,
+    configs: list[dict],
+    fingerprints: list[str],
+) -> pd.DataFrame:
+    expected = len(manifest["datasets"]) * len(manifest["seeds"]) * len(manifest["mechanisms"])
+    selected = client_df[client_df["selected"] == 1]
+    checks = [
+        ("manifest_status_completed", manifest.get("status") == "completed", manifest.get("status")),
+        ("run_count_matches_manifest", len(summary) == expected, f"observed={len(summary)}, expected={expected}"),
+        ("all_runs_100_rounds", global_df.groupby("run_id").size().eq(100).all(), str(global_df.groupby("run_id").size().to_dict())),
+        ("schema_2_4_only", set(summary["schema_version"].astype(str)) == {"2.4"}, str(sorted(summary["schema_version"].astype(str).unique()))),
+        ("evaluation_protocol_consistent", summary["evaluation_protocol"].nunique() == 1, str(summary["evaluation_protocol"].unique().tolist())),
+        ("partition_fingerprint_consistent", len(set(fingerprints)) == 1, f"unique={len(set(fingerprints))}"),
+        ("no_duplicate_run_round", not global_df.duplicated(["run_id", "round"]).any(), f"duplicates={int(global_df.duplicated(['run_id','round']).sum())}"),
+        ("finite_accuracy", np.isfinite(global_df["accuracy"]).all(), "all finite"),
+        ("carbon_decomposition", np.allclose(global_df["total_carbon"], global_df["computation_carbon"] + global_df["communication_carbon"], atol=1e-8), "round total = computation + communication"),
+        ("capacity_respected", (global_df["selected_clients"] <= global_df["selection_capacity"]).all(), "selected <= capacity"),
+        ("round_budget_respected", (global_df["round_payment"] <= global_df["effective_round_budget"] + 1e-8).all(), "payment <= effective budget"),
+        ("selected_clients_online", (selected["available"] == 1).all(), "all selected available"),
+        ("same_git_revision", len({c["git"]["revision"] for c in configs}) == 1, str(sorted({c["git"]["revision"] for c in configs}))),
+        ("clean_git_worktree", all(not c["git"]["is_dirty"] for c in configs), str([c["git"]["is_dirty"] for c in configs])),
+        ("planned_s2_coverage", len(summary) == 50, f"observed={len(summary)} of planned=50"),
+    ]
+    rows = []
+    for name, passed, evidence in checks:
+        severity = "ok" if passed else ("critical" if name == "planned_s2_coverage" else "high")
+        rows.append({"check": name, "passed": bool(passed), "severity": severity, "evidence": evidence})
+    return pd.DataFrame(rows)
+
+
+def make_figures(
+    method_summary: pd.DataFrame,
+    global_df: pd.DataFrame,
+    aligned_rounds: pd.DataFrame,
+    output_dir: Path,
+):
+    figures = output_dir / "figures"
+    figures.mkdir(parents=True, exist_ok=True)
+    plot_global = global_df.copy()
+    plot_global["display_method"] = _method_name(plot_global["method"])
+
+    fig, ax = plt.subplots(figsize=(8.2, 4.8))
+    for method in METHOD_ORDER:
+        frame = plot_global[plot_global["display_method"] == method].sort_values("round")
+        ax.plot(frame["round"], frame["accuracy"], label=method, color=COLORS[method], linewidth=1.8)
+    ax.set(xlabel="Communication round", ylabel="Test accuracy", ylim=(0.25, 0.86))
+    ax.grid(alpha=0.2)
+    ax.legend(frameon=False, ncol=2)
+    fig.tight_layout()
+    fig.savefig(figures / "accuracy_curves.png", dpi=220)
+    plt.close(fig)
+
+    ordered = method_summary.set_index("method").loc[METHOD_ORDER].reset_index()
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.5))
+    axes[0].barh(ordered["method"], ordered["final_accuracy"], color=[COLORS[m] for m in ordered["method"]])
+    axes[0].set(xlabel="Final test accuracy", xlim=(0.74, 0.83))
+    axes[0].grid(axis="x", alpha=0.2)
+    axes[1].barh(ordered["method"], ordered["total_carbon"], color=[COLORS[m] for m in ordered["method"]])
+    axes[1].set(xlabel="Total physical carbon (simulation units)")
+    axes[1].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:.0f}k"))
+    axes[1].grid(axis="x", alpha=0.2)
+    fig.tight_layout()
+    fig.savefig(figures / "accuracy_carbon_comparison.png", dpi=220)
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.8))
+    for _, row in ordered.iterrows():
+        ax.scatter(row["total_carbon"], row["final_accuracy"], s=75, color=COLORS[row["method"]])
+        ax.annotate(row["method"], (row["total_carbon"], row["final_accuracy"]), xytext=(5, 5), textcoords="offset points", fontsize=9)
+    ax.set(xlabel="Total physical carbon (simulation units)", ylabel="Final test accuracy")
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:.0f}k"))
+    ax.grid(alpha=0.2)
+    fig.tight_layout()
+    fig.savefig(figures / "pareto_accuracy_carbon.png", dpi=220)
+    plt.close(fig)
+
+    utility_source = aligned_rounds[
+        [
+            "dataset",
+            "seed",
+            "round",
+            "method",
+            "display_method",
+            "accuracy",
+            "model_benefit",
+            "carbon_cost",
+            "round_payment",
+            "round_payment_aligned",
+            "platform_utility",
+            "platform_utility_aligned",
+            "cumulative_platform_utility_aligned",
+            "platform_utility_aligned_rolling_mean_5",
+        ]
+    ].copy()
+    utility_source.to_csv(output_dir / "utility_curve_source_data.csv", index=False)
+
+    width_in = 183 / 25.4
+    height_in = 84 / 25.4
+    fig, axes = plt.subplots(1, 2, figsize=(width_in, height_in), sharex=True)
+    for method in METHOD_ORDER:
+        frame = utility_source[utility_source["display_method"] == method]
+        linewidth = 2.0 if method == "DICFL" else 1.35
+        zorder = 5 if method == "DICFL" else 2
+        axes[0].plot(
+            frame["round"],
+            frame["cumulative_platform_utility_aligned"],
+            color=COLORS[method],
+            linestyle=LINESTYLES[method],
+            linewidth=linewidth,
+            label=method,
+            zorder=zorder,
+        )
+        axes[1].plot(
+            frame["round"],
+            frame["platform_utility_aligned_rolling_mean_5"],
+            color=COLORS[method],
+            linestyle=LINESTYLES[method],
+            linewidth=linewidth,
+            label=method,
+            zorder=zorder,
+        )
+    for label, ax in zip(("a", "b"), axes):
+        ax.axhline(0, color="#666666", linewidth=0.7, alpha=0.65, zorder=0)
+        ax.grid(axis="y", color="#D9D9D9", linewidth=0.5, alpha=0.7)
+        ax.set_xlim(1, 100)
+        ax.set_xlabel("Communication round")
+        ax.text(-0.12, 1.03, label, transform=ax.transAxes, fontweight="bold", fontsize=8)
+    axes[0].set_ylabel("Cumulative platform utility\n(payment-aligned)")
+    axes[1].set_ylabel("Platform utility (5-round mean)\n(payment-aligned)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.02),
+        ncol=5,
+        handlelength=2.8,
+        columnspacing=1.2,
+    )
+    fig.text(
+        0.995,
+        0.01,
+        "EMNIST, seed 1234; descriptive single-seed evidence",
+        ha="right",
+        va="bottom",
+        fontsize=6,
+        color="#555555",
+    )
+    fig.subplots_adjust(left=0.09, right=0.985, bottom=0.18, top=0.83, wspace=0.32)
+    utility_base = figures / "platform_utility_over_rounds_payment_aligned"
+    fig.savefig(utility_base.with_suffix(".png"), dpi=300, bbox_inches="tight")
+    fig.savefig(utility_base.with_suffix(".svg"), bbox_inches="tight")
+    fig.savefig(utility_base.with_suffix(".pdf"), bbox_inches="tight")
+    fig.savefig(
+        utility_base.with_suffix(".tiff"),
+        dpi=600,
+        bbox_inches="tight",
+    )
+    plt.close(fig)
+
+    utility_metadata = {
+        "figure": "platform_utility_over_rounds_payment_aligned",
+        "core_conclusion": (
+            "The five methods are compared under one platform-utility accounting "
+            "rule that charges every selected client the DICFL transfer."
+        ),
+        "metric": "platform_utility_aligned",
+        "metric_definition": (
+            "round model benefit - platform_carbon_weight * round carbon cost "
+            "- round payment recomputed with the DICFL transfer rule for every method"
+        ),
+        "panel_a": "Cumulative sum of per-round platform_utility.",
+        "panel_b": "Five-round rolling mean of per-round platform_utility.",
+        "replicate_definition": "dataset x mechanism x seed",
+        "observed_replicates_per_method": 1,
+        "uncertainty_interval": None,
+        "inference_allowed": False,
+        "source_data": "utility_curve_source_data.csv",
+    }
+    (output_dir / "utility_figure_metadata.json").write_text(
+        json.dumps(utility_metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    caption = (
+        "Payment-aligned platform utility over communication rounds. (a) Cumulative platform utility, "
+        "computed as the cumulative sum of round-level model benefit minus weighted "
+        "carbon cost and client payments. For all five methods, payments are recomputed "
+        "using the DICFL transfer rule for selected clients. (b) Five-round moving average "
+        "of round-level platform utility. Lines show one EMNIST run for each method at seed 1234; no "
+        "uncertainty band is shown because only one replicate per method is available."
+    )
+    (output_dir / "platform_utility_figure_caption.txt").write_text(
+        caption + "\n", encoding="utf-8"
+    )
+
+    single_panels = [
+        (
+            "platform_utility_cumulative_payment_aligned",
+            "cumulative_platform_utility_aligned",
+            "Cumulative platform utility\n(payment-aligned)",
+        ),
+        (
+            "platform_utility_rolling5_payment_aligned",
+            "platform_utility_aligned_rolling_mean_5",
+            "Platform utility (5-round mean)\n(payment-aligned)",
+        ),
+    ]
+    for filename, y_col, y_label in single_panels:
+        fig, ax = plt.subplots(figsize=(89 / 25.4, 70 / 25.4))
+        for method in METHOD_ORDER:
+            frame = utility_source[utility_source["display_method"] == method]
+            linewidth = 2.0 if method == "DICFL" else 1.35
+            zorder = 5 if method == "DICFL" else 2
+            ax.plot(
+                frame["round"],
+                frame[y_col],
+                color=COLORS[method],
+                linestyle=LINESTYLES[method],
+                linewidth=linewidth,
+                label=method,
+                zorder=zorder,
+            )
+        ax.axhline(0, color="#666666", linewidth=0.7, alpha=0.65, zorder=0)
+        ax.grid(axis="y", color="#D9D9D9", linewidth=0.5, alpha=0.7)
+        ax.set_xlim(1, 100)
+        ax.set_xlabel("Communication round")
+        ax.set_ylabel(y_label)
+        ax.legend(
+            loc="upper center",
+            bbox_to_anchor=(0.5, 1.24),
+            ncol=3,
+            handlelength=2.4,
+            columnspacing=1.0,
+        )
+        fig.subplots_adjust(left=0.18, right=0.98, bottom=0.16, top=0.76)
+        panel_base = figures / filename
+        fig.savefig(panel_base.with_suffix(".png"), dpi=300, bbox_inches="tight")
+        fig.savefig(panel_base.with_suffix(".svg"), bbox_inches="tight")
+        fig.savefig(panel_base.with_suffix(".pdf"), bbox_inches="tight")
+        fig.savefig(panel_base.with_suffix(".tiff"), dpi=600, bbox_inches="tight")
+        plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", required=True)
+    parser.add_argument("--output_dir", required=True)
+    args = parser.parse_args()
+    package = Path(args.package).resolve()
+    output_dir = Path(args.output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+    summary, global_df, client_df, configs, fingerprints = _read_runs(package)
+    global RUN_CONFIG_BY_ID
+    RUN_CONFIG_BY_ID = {
+        run_id: config
+        for config in configs
+        for run_id in [_config_run_id(config)]
+        if run_id is not None
+    }
+    method_summary = build_method_summary(summary, global_df)
+    aligned_rounds = build_payment_aligned_utility_rounds(global_df, client_df)
+    aligned_summary = build_aligned_utility_summary(aligned_rounds)
+    pairwise = build_pairwise_descriptive(method_summary)
+    diagnostics = build_dicfl_diagnostics(global_df, client_df)
+    quality = build_quality_report(package, manifest, summary, global_df, client_df, configs, fingerprints)
+    method_summary.to_csv(output_dir / "method_summary.csv", index=False)
+    aligned_summary.to_csv(output_dir / "payment_aligned_utility_summary.csv", index=False)
+    pairwise.to_csv(output_dir / "dicfl_pairwise_descriptive.csv", index=False)
+    diagnostics.to_csv(output_dir / "dicfl_diagnostics.csv", index=False)
+    quality.to_csv(output_dir / "data_quality_report.csv", index=False)
+    make_figures(method_summary, global_df, aligned_rounds, output_dir)
+    metadata = {
+        "source_package": str(package),
+        "declared_datasets": manifest["datasets"],
+        "declared_seeds": manifest["seeds"],
+        "declared_mechanisms": manifest["mechanisms"],
+        "observed_runs": len(summary),
+        "planned_s2_runs": 50,
+        "schema_versions": sorted(summary["schema_version"].astype(str).unique()),
+        "evaluation_protocols": sorted(summary["evaluation_protocol"].unique()),
+        "git_revisions": sorted({c["git"]["revision"] for c in configs}),
+        "git_dirty": any(c["git"]["is_dirty"] for c in configs),
+        "inference_allowed": False,
+        "inference_blocker": "Only one dataset and one formal seed are present.",
+    }
+    (output_dir / "analysis_metadata.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(json.dumps(metadata, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -222,39 +222,39 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 ## 6. S2 核心数据集主实验
 
-### DICFL 论文对齐版重跑（模式 2.4）
+### 6.1 五方法同版本正式主实验（模式 2.4）
 
-论文对齐版仅重跑 `Fair-Incentive-FedGreen`，使用未截断绿色支付、包含固定参与成本与隐私/机会成本的客户端效用、IR 与支付/预算可行的资格条件参与队列、纯 `fptas` 选择和全局轮次学习率时钟。正式配置不启用最低客户端数或模型覆盖率补齐。它与模式 2.1/2.2/2.3 的结果不得合并分析，也不能单独与旧提交生成的四个基线组成严格同版本主表；旧 Stable 脚本只用于历史诊断。
+S2 主实验必须运行仓库脚本 `scripts/autodl_s2_main_core.sh`。它在同一代码提交、数据划分和训练协议下比较 `FedAvg-Random`、`Oort`、`FedGreen`、`CAFE` 与 `Fair-Incentive-FedGreen`（论文图表记为 DICFL），正式矩阵为 `2 datasets x 5 seeds x 5 methods = 50` 个运行。不得用仅含 DICFL 的结果包替换其中一个方法，也不得把旧模式 2.1/2.2/2.3 的四个基线与模式 2.4 DICFL 拼接成主表。
 
-```bash
-chmod +x scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh
-mkdir -p server_logs
-tmux new -s s2_dicfl_v3
-bash scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh 2>&1 | tee server_logs/s2_main_core_dicfl_theory_aligned_v3.log
-```
-
-该脚本依次执行全量测试、EMNIST seed 777 的 25 轮预实验、模式 2.4 自动门禁检查，以及 EMNIST/CIFAR-10 五随机种子的正式 DICFL 重跑。门禁要求纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留，并核验 IR、支付/预算约束与碳守恒；任何一步失败都会停止，正式实验不会启动。若因空轮失败，只能在独立预实验中调整效用尺度等参数后重新冻结协议，不能改用 Stable 强制补齐。新实验名为 `s2_main_core_dicfl_theory_aligned_v3`，仍使用 `--skip_analysis`，下载结果包后在本地分析。
-
-上述专用脚本产生 `2 datasets x 5 seeds x 1 method = 10` 个正式运行。论文中显示为 `DICFL` 的方法，在代码中对应 `Fair-Incentive-FedGreen`。如需形成严格同版本五方法主表，应改运行下方 `autodl_s2_main_core.sh`；该脚本也会先执行全量测试和独立的 25 轮 DICFL 门禁，通过后再产生 `2 datasets x 5 seeds x 5 methods = 50` 个正式运行。
-
-在 tmux 中不要直接粘贴很长的多行命令，也不要粘贴 Markdown 代码块标记 ```bash 和 ```。推荐直接运行仓库内置脚本：
+先将包含 `--offload_client_models` 的最新代码提交并同步到 AutoDL。远程端确认当前分支后执行：
 
 ```bash
 cd "$PROJECT_DIR"
-bash scripts/autodl_s2_main_core.sh
+git pull --ff-only
+git rev-parse --short HEAD
+git status --short
 ```
 
-若需要后台运行：
+确认远程提交包含本节所述卸载参数，且 `git status --short` 没有意外修改。脚本将先执行全量测试，然后运行 EMNIST、seed 777、25 轮的 DICFL 预实验并调用模式 2.4 门禁。门禁要求纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留，并核验 IR、支付/预算、容量和碳守恒。只有门禁通过后，脚本才启动 50 个正式运行；任一前置步骤失败都会停止。
+
+推荐使用以下后台运行指令：
 
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
+chmod +x scripts/autodl_s2_main_core.sh
 nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_theory_aligned_v3.log 2>&1 &
 echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
 tail -f server_logs/s2_main_core_theory_aligned_v3.log
 ```
 
-以下命令显式展开脚本正式运行阶段的参数及其零值默认项；脚本开头的全量测试和 25 轮门禁未在此重复展开：
+正式结果包的实验名为 `s2_main_core_theory_aligned_v3`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 只产生 DICFL 的 10 个运行，不能用于S2五方法主表；`autodl_s2_main_core_dicfl_stable_v2.sh` 仅为历史诊断脚本，禁止用于主实验。
+
+主实验脚本启用 `--offload_client_models`：客户端模型常驻 CPU，每次仅将当前训练的客户端迁移到 GPU，训练后立即回迁，并由 GPU 全局模型直接完成原有留出集评估。该选项只改变模型存储和设备迁移，不改变客户端总数、采样率、AlexNet、输入尺寸、batch size、学习率、动态宽度、选择机制或碳核算公式。每个运行的 `run_config.json` 会记录此选项；日志还会打印客户端模型的预计 CPU 占用。
+
+### 6.2 正式阶段参数展开
+
+以下命令显式展开 `autodl_s2_main_core.sh` 正式运行阶段的参数及其零值默认项；脚本开头的全量测试和 25 轮门禁未在此重复展开：
 
 ```bash
 cd "$PROJECT_DIR"
@@ -270,6 +270,7 @@ python ./run_incentive_benchmark_suite.py \
     --lr_schedule_clock global_round \
     --log_freq 1 \
     --device cuda \
+    --offload_client_models \
     --optimizer sgd \
     --sampling_rate 0.1 \
     --incentive_alpha 1.0 \

@@ -63,7 +63,7 @@ class LearnersEnsemble(object):
 
         return losses
 
-    def fit_batch(self, batch, weights, p):
+    def fit_batch(self, batch, weights, p, return_updates=True):
         """
         updates learners using  one batch.
 
@@ -75,22 +75,27 @@ class LearnersEnsemble(object):
             and the updated parameters for each learner in the ensemble.
 
         """
-        client_updates = torch.zeros(len(self.learners), self.model_dim)
+        client_updates = (
+            torch.zeros(len(self.learners), self.model_dim)
+            if return_updates else None
+        )
 
         for learner_id, learner in enumerate(self.learners):
-            old_params = learner.get_param_tensor()
+            old_params = learner.get_param_tensor() if return_updates else None
             if weights is not None:
                 learner.fit_batch(batch=batch, weights=weights[learner_id], p=p)
             else:
                 learner.fit_batch(batch=batch, weights=None, p=p)
 
-            params = learner.get_param_tensor()
+            if return_updates:
+                params = learner.get_param_tensor()
+                client_updates[learner_id] = (params - old_params)
 
-            client_updates[learner_id] = (params - old_params)
+        return client_updates.cpu().numpy() if return_updates else None
 
-        return client_updates.cpu().numpy()
-
-    def fit_epochs(self, iterator, n_epochs, weights=None, p=None):
+    def fit_epochs(
+            self, iterator, n_epochs, weights=None, p=None, return_updates=True
+    ):
         """
         perform multiple training epochs, updating each learner in the ensemble
 
@@ -106,19 +111,28 @@ class LearnersEnsemble(object):
             and the updated parameters for each learner in the ensemble.
 
         """
-        client_updates = torch.zeros(len(self.learners), self.model_dim)
+        client_updates = (
+            torch.zeros(len(self.learners), self.model_dim)
+            if return_updates else None
+        )
 
         for learner_id, learner in enumerate(self.learners):
-            old_params = learner.get_param_tensor()
+            old_params = learner.get_param_tensor() if return_updates else None
             if weights is not None:
                 learner.fit_epochs(iterator, n_epochs, weights=weights[learner_id], p=p)
             else:
                 learner.fit_epochs(iterator, n_epochs, weights=None, p=p)
-            params = learner.get_param_tensor()
+            if return_updates:
+                params = learner.get_param_tensor()
+                client_updates[learner_id] = (params - old_params)
 
-            client_updates[learner_id] = (params - old_params)
+        return client_updates.cpu().numpy() if return_updates else None
 
-        return client_updates.cpu().numpy()
+    def to(self, device):
+        for learner in self.learners:
+            learner.to(device)
+        self.device = self.learners[0].device
+        return self
 
     def evaluate_iterator(self, iterator):
         """

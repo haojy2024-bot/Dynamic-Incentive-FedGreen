@@ -76,6 +76,7 @@ class IncentiveConfig:
     lr_schedule_clock: str = "local_update"
     fixed_participation_cost: float = 0.0
     privacy_opportunity_cost: float = 0.0
+    offload_client_models: bool = False
 
     def __post_init__(self):
         if self.mechanism not in INCENTIVE_MECHANISMS:

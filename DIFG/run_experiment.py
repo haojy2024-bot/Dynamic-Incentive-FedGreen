@@ -68,6 +68,7 @@ def init_clients(args_, root_path, logs_root):
 
     print("===> Initializing clients..")
     clients_ = []
+    client_device = "cpu" if args_.offload_client_models else args_.device
     for task_id, (train_iterator, val_iterator, test_iterator) in \
             enumerate(tqdm(zip(train_iterators, val_iterators, test_iterators), total=len(train_iterators))):
         if len(clients_) >= args_.max_clients:
@@ -80,7 +81,7 @@ def init_clients(args_, root_path, logs_root):
             get_learners_ensemble(
                 n_learners=args_.n_learners,# we have 1 learner
                 name=args_.experiment,
-                device=args_.device,
+                device=client_device,
                 optimizer_name=args_.optimizer,
                 scheduler_name=args_.lr_scheduler,
                 initial_lr=args_.lr,
@@ -121,6 +122,42 @@ def init_clients(args_, root_path, logs_root):
         clients_.append(client)
 
     return clients_
+
+
+def _validate_client_offload(args_):
+    if not args_.offload_client_models:
+        return
+    aggregator_type = "decentralized" if args_.decentralized else AGGREGATOR_TYPE[args_.method]
+    if aggregator_type != "fjord":
+        raise ValueError(
+            "--offload_client_models is supported only by Fjord-based experiment methods"
+        )
+    if args_.n_learners != 1:
+        raise ValueError("--offload_client_models currently requires --n_learners 1")
+    if args_.locally_tune_clients:
+        raise ValueError(
+            "--offload_client_models cannot be combined with --locally_tune_clients"
+        )
+    if not str(args_.device).startswith("cuda"):
+        raise ValueError("--offload_client_models requires a CUDA server device")
+
+
+def _print_client_storage_estimate(clients, test_clients):
+    all_clients = list(clients) + list(test_clients)
+    if not all_clients:
+        return
+    first_model = all_clients[0].learners_ensemble[0].model
+    model_bytes = sum(
+        tensor.numel() * tensor.element_size()
+        for tensor in first_model.state_dict().values()
+    )
+    total_gib = model_bytes * len(all_clients) / (1024 ** 3)
+    print(
+        "Client-model offload enabled: "
+        f"{len(clients)} train + {len(test_clients)} test clients, "
+        f"about {model_bytes / (1024 ** 2):.1f} MiB per model and "
+        f"{total_gib:.1f} GiB CPU model storage."
+    )
 
 
 def _labels_from_dataset(dataset):
@@ -206,6 +243,7 @@ def build_incentive_config(args_):
         lr_schedule_clock=args_.lr_schedule_clock,
         fixed_participation_cost=args_.fixed_participation_cost,
         privacy_opportunity_cost=args_.privacy_opportunity_cost,
+        offload_client_models=args_.offload_client_models,
     )
 
 
@@ -756,6 +794,8 @@ def _run_experiment_body(
         root_path=os.path.join(data_dir, "test"),
         logs_root=os.path.join(logs_root, "test"),
     )
+    if args_.offload_client_models:
+        _print_client_storage_estimate(clients, test_clients)
     evaluation_protocol = _resolve_evaluation_protocol(clients, test_clients)
     args_.evaluation_protocol = evaluation_protocol
     data_manifest, partition_rows = _build_data_artifacts(
@@ -990,6 +1030,7 @@ def run_experiment(args_):
     random.seed(args_.seed)
     np.random.seed(args_.seed)
 
+    _validate_client_offload(args_)
     incentive_config = build_incentive_config(args_)
     experiment_group, group_dir = _experiment_group_dir(args_, incentive_config)
     args_.experiment_group = experiment_group

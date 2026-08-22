@@ -17,6 +17,7 @@ COMMON_ARGS=(
     --lr_schedule_clock global_round
     --log_freq 1
     --device cuda
+    --offload_client_models
     --optimizer sgd
     --sampling_rate 0.1
     --incentive_alpha 1.0

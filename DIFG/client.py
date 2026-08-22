@@ -309,7 +309,7 @@ class Client(object):
         return batch
 
 
-    def step(self, single_batch_flag=False, *args, **kwargs):
+    def step(self, single_batch_flag=False, return_updates=True, *args, **kwargs):
         """
         perform one step for the client
 
@@ -328,7 +328,8 @@ class Client(object):
                 self.learners_ensemble.fit_batch(
                     batch=batch,
                     weights=self.samples_weights,
-                    p=self.__p
+                    p=self.__p,
+                    return_updates=return_updates,
                 )
         else:
             client_updates = \
@@ -336,7 +337,8 @@ class Client(object):
                     iterator=self.train_iterator,
                     n_epochs=self.local_steps,
                     weights=self.samples_weights,
-                    p=self.__p
+                    p=self.__p,
+                    return_updates=return_updates,
                 )
 
         # TODO: add flag arguments to use `free_gradients`

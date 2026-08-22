@@ -104,6 +104,14 @@ def parse_args(args_list=None):
         default="cpu"
     )
     parser.add_argument(
+        "--offload_client_models",
+        help=(
+            "keep client models on CPU and move only the currently trained client "
+            "to the server device; supported by Fjord-based experiment methods"
+        ),
+        action="store_true",
+    )
+    parser.add_argument(
         '--optimizer',
         help='optimizer to be used for the training; default is sgd',
         type=str,

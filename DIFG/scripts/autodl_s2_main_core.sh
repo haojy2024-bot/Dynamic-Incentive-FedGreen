@@ -16,6 +16,7 @@ COMMON_ARGS=(
     --lr_schedule_clock global_round
     --log_freq 1
     --device cuda
+    --offload_client_models
     --optimizer sgd
     --sampling_rate 0.1
     --incentive_alpha 1.0
@@ -69,8 +70,8 @@ python ./run_incentive_benchmark_suite.py \
 python ./scripts/validate_dicfl_theory_aligned_gate.py --results_root "$PREFLIGHT_ROOT"
 
 python ./run_incentive_benchmark_suite.py \
-    --datasets "emnist" \
-    --seeds "1234" \
+    --datasets "emnist,cifar10" \
+    --seeds "1234,2024,3407,45231,9876" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --oort_exploration_rate 0.2 \
