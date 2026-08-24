@@ -73,6 +73,8 @@ class IncentiveConfig:
     cafe_initial_queue: float = 0.1
     min_selected_clients: int = 0
     min_model_coverage: float = 0.0
+    utility_guard: str = "none"
+    min_round_platform_utility: float = 0.0
     lr_schedule_clock: str = "local_update"
     fixed_participation_cost: float = 0.0
     privacy_opportunity_cost: float = 0.0
@@ -111,6 +113,10 @@ class IncentiveConfig:
             raise ValueError("min_selected_clients must be non-negative")
         if not 0 <= self.min_model_coverage <= 1:
             raise ValueError("min_model_coverage must lie in [0, 1]")
+        if self.utility_guard not in {"none", "exact_prune", "skip_round"}:
+            raise ValueError("utility_guard must be none, exact_prune, or skip_round")
+        if self.min_round_platform_utility < 0:
+            raise ValueError("min_round_platform_utility must be non-negative")
         if self.selection_rule != "fptas_stable" and (
                 self.min_selected_clients > 0 or self.min_model_coverage > 0
         ):
@@ -139,6 +145,10 @@ class IncentiveConfig:
     @property
     def uses_stable_fptas(self):
         return self.uses_fptas and self.selection_rule == "fptas_stable"
+
+    @property
+    def utility_guard_enabled(self):
+        return self.uses_fptas and self.utility_guard != "none"
 
     @property
     def fairness_queue_enabled(self):
@@ -313,6 +323,29 @@ def exact_round_model_benefit(cumulative_contribution, round_contribution, value
         saturation_xi,
     )
     return after - before
+
+
+def exact_round_platform_utility(
+        cumulative_contribution,
+        round_contribution,
+        round_carbon_cost,
+        round_payment,
+        value_max,
+        saturation_xi,
+        carbon_weight,
+):
+    """Return the exact platform surplus of one candidate set."""
+    benefit = exact_round_model_benefit(
+        cumulative_contribution,
+        round_contribution,
+        value_max,
+        saturation_xi,
+    )
+    return (
+        benefit
+        - float(carbon_weight) * float(round_carbon_cost)
+        - float(round_payment)
+    )
 
 
 def linearized_green_value(contribution, carbon_cost, payment, omega, carbon_weight):

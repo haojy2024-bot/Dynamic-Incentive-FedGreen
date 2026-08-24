@@ -205,9 +205,9 @@ python .\run_incentive_benchmark_suite.py `
 
 ## 7. S2：端到端主对比
 
-论文对齐版 DICFL 使用纯 `fptas` 求解当轮漂移加惩罚线性子问题，不再以最低客户端数或最低模型覆盖率强制补齐集合。因此正式主实验固定 `min_selected_clients=0`、`min_model_coverage=0`；若某轮没有正漂移价值且可行的候选，允许产生空轮并据实记录。旧 `fptas_stable` 只保留用于复现历史诊断，不进入论文主方法、主表或理论最优性证据。
+论文对齐版 DICFL 使用纯 `fptas` 求解当轮漂移加惩罚线性子问题，不再以最低客户端数或最低模型覆盖率强制补齐集合。因此正式主实验固定 `min_selected_clients=0`、`min_model_coverage=0`。模式 2.5 进一步启用 `utility_guard=exact_prune`：公平队列仅在保守平台净价值为正的资格客户端之间排序，FPTAS 集合还要通过精确平台效用检查；若剪枝后仍无盈利非空集合，本轮选择空集。旧 `fptas_stable` 只保留用于复现历史诊断，不进入论文主方法、主表或理论最优性证据。
 
-机制本身允许空轮，但论文对齐版 25 轮预实验将“无空轮”作为训练可用性门禁。门禁失败时只能在独立预实验中调整效用尺度或其他预注册参数并重新冻结协议，不得通过 Stable 强制补齐掩盖目标函数不选择客户端的问题。
+效用安全机制允许空轮，并将其解释为动态跳过而非永久停止：空轮不更新模型，训练贡献、碳排、支付和平台效用均为零，但下一轮仍更新碳强度与在线状态。25 轮预实验不再强制“无空轮”，而是要求所有空轮具有 `utility_guard_skip_reason`，并验证累计平台效用单调不减。不得通过 Stable 强制补齐掩盖目标函数不选择客户端的问题。
 
 ### 7.1 正式比较方法
 
@@ -237,7 +237,7 @@ Oort 和 CAFE 还必须分别完成单元测试，验证其选择结果只包含
 
 通过第7.1节门禁后，以下命令产生 `2 datasets x 5 seeds x 5 methods = 50` 个运行，其中四个为外部基线，一个为本文方法 DICFL：
 
-当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 10 个模式 2.4 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 同样先执行全量测试和独立的 25 轮 DICFL 门禁，门禁通过后生成五方法同版本的 50 个正式运行，是最终主表入口。两者均采用论文对齐机制；前者适合先验证 DICFL，后者用于投稿主比较。
+当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_utility_safe_v4.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 10 个模式 2.5 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 同样先执行全量测试和独立的 25 轮 DICFL 门禁，门禁通过后生成五方法同版本的 50 个正式运行，是最终主表入口。两者均采用 Utility-Safe FPTAS；前者适合先验证 DICFL，后者用于投稿主比较。
 
 ```powershell
 python .\run_incentive_benchmark_suite.py `
@@ -267,6 +267,8 @@ python .\run_incentive_benchmark_suite.py `
     --selection_rule fptas `
     --min_selected_clients 0 `
     --min_model_coverage 0 `
+    --utility_guard exact_prune `
+    --min_round_platform_utility 0 `
     --platform_value_max 100 `
     --saturation_xi 10 `
     --platform_carbon_weight 1.0 `
@@ -286,7 +288,7 @@ python .\run_incentive_benchmark_suite.py `
     --cafe_initial_queue 0.1 `
     --max_clients 200 `
     --results_root experiment_results `
-    --experiment_name s2_main_core_theory_aligned_v3 `
+    --experiment_name s2_main_core_utility_safe_v4 `
     --skip_analysis `
     -- `
     --local_steps 1 `
@@ -301,7 +303,7 @@ python .\run_incentive_benchmark_suite.py `
 
 ### 7.3 扩展数据集
 
-在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_theory_aligned_v3`。扩展实验继续使用同一五个种子、四个外部基线和一个本文方法，共 50 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
+在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_utility_safe_v4`。扩展实验继续使用同一五个种子、四个外部基线和一个本文方法，共 50 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
 
 ## 8. S3：客户端响应、支付与个体理性
 
@@ -637,7 +639,7 @@ foreach ($mode in $modes) {
 
 `final_accuracy`、逐轮 `accuracy/test_accuracy` 和对应损失必须按结果包记录的 `evaluation_protocol` 解释。`independent_test_clients` 表示在独立测试客户端上评估；`train_client_holdout` 表示在训练客户端各自的本地留出测试集上加权评估。不同评估协议的结果不得直接合并或比较。
 
-论文对齐版结果包使用模式版本 2.4，新增或统一记录资格状态、资格客户端数、资格条件选择率、固定参与成本和隐私/机会成本等字段。分析脚本仍兼容既有的 2.1/2.2/2.3 结果包，但不同模式版本不得合并分析；历史 Stable 2.3 包只作为修复与机制诊断证据。2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
+Utility-Safe 结果包使用模式版本 2.5，除既有资格状态外，新增保守边际权重、安全净价值、安全资格、门前/门后选择数、精确预测效用、门激活状态与空轮原因。分析器仍兼容既有的 2.1/2.2/2.3/2.4 结果包，但不同模式版本不得合并分析；历史 Stable 2.3 与理论对齐 2.4 包只作为修复和机制诊断证据。2.1 中测试指标为零的历史运行不得据此视为有效精度结果。
 
 ### 13.2 激励、福利与公平指标
 
@@ -650,6 +652,11 @@ foreach ($mode in $modes) {
 | 累计有效训练贡献 \(Q_{FL}(t)\) | `cumulative_contribution` |
 | 边际收益权重 | `marginal_weight` |
 | 线性化绿色净价值 | `linearized_value` |
+| 保守边际收益权重与安全净价值 | `safe_marginal_weight`, `utility_safe_value` |
+| 效用安全资格 | `utility_safe_eligible`, `utility_safe_candidates` |
+| 精确效用门前/门后结果 | `pre_guard_selected_clients`, `post_guard_selected_clients`, `predicted_exact_utility` |
+| 效用门激活与空轮原因 | `utility_guard_activated`, `utility_guard_skip_reason` |
+| 资格条件公平短缺 | `fairness_shortfall_clients`, `fairness_shortfall_total`, `fairness_shortfall_reason` |
 | 漂移加惩罚价值 \(\Gamma_i(t)\) | `drift_value` |
 | 单轮近似精度 | `round_fptas_epsilon` |
 | 缩放因子 \(\kappa_t\) | `fptas_kappa` |
@@ -703,7 +710,7 @@ python .\analyze_incentive_results.py `
 7. 同一比较表内的数据指纹、训练参数和异构场景一致，只有目标机制因素不同。
 8. 固定精度和自适应精度结果具有明确标签，不混合聚合。
 
-`--require_complete` 当前检查实验包结构、任务状态、模式版本与必需文件完整性。`scripts/validate_dicfl_theory_aligned_gate.py` 已对单个 20–30 轮 DICFL 预实验检查模式 2.4、纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留、IR、支付/轮预算、容量与碳守恒；它不接受多运行正式包。正式包的跨运行预算、IR、碳守恒和命题误差界仍需在统计验收脚本中显式检查。
+`--require_complete` 当前检查实验包结构、任务状态、模式版本与必需文件完整性。`scripts/validate_dicfl_theory_aligned_gate.py` 已对单个 20–30 轮 DICFL 预实验检查模式 2.5、纯 FPTAS、Utility-Safe 准入、精确效用门、空轮零成本语义、无 Stable 补齐、IR、支付/轮预算、容量与碳守恒；它不接受多运行正式包。正式包的跨运行预算、IR、碳守恒和命题误差界仍需在统计验收脚本中显式检查。
 
 ## 16. 失败、重跑与归档规则
 

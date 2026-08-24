@@ -222,9 +222,9 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 ## 6. S2 核心数据集主实验
 
-### 6.1 五方法同版本正式主实验（模式 2.4）
+### 6.1 五方法同版本正式主实验（模式 2.5，Utility-Safe FPTAS）
 
-S2 主实验必须运行仓库脚本 `scripts/autodl_s2_main_core.sh`。它在同一代码提交、数据划分和训练协议下比较 `FedAvg-Random`、`Oort`、`FedGreen`、`CAFE` 与 `Fair-Incentive-FedGreen`（论文图表记为 DICFL），正式矩阵为 `2 datasets x 5 seeds x 5 methods = 50` 个运行。不得用仅含 DICFL 的结果包替换其中一个方法，也不得把旧模式 2.1/2.2/2.3 的四个基线与模式 2.4 DICFL 拼接成主表。
+S2 主实验必须运行仓库脚本 `scripts/autodl_s2_main_core.sh`。它在同一代码提交、数据划分和训练协议下比较 `FedAvg-Random`、`Oort`、`FedGreen`、`CAFE` 与 `Fair-Incentive-FedGreen`（论文图表记为 DICFL），正式矩阵为 `2 datasets x 5 seeds x 5 methods = 50` 个运行。不得用仅含 DICFL 的结果包替换其中一个方法，也不得把旧模式 2.1/2.2/2.3/2.4 的四个基线与模式 2.5 DICFL 拼接成主表。
 
 先将包含 `--offload_client_models` 的最新代码提交并同步到 AutoDL。远程端确认当前分支后执行：
 
@@ -235,7 +235,7 @@ git rev-parse --short HEAD
 git status --short
 ```
 
-确认远程提交包含本节所述卸载参数，且 `git status --short` 没有意外修改。脚本将先执行全量测试，然后运行 EMNIST、seed 777、25 轮的 DICFL 预实验并调用模式 2.4 门禁。门禁要求纯 FPTAS、无空轮、无 Stable 补齐、无公平支付残留，并核验 IR、支付/预算、容量和碳守恒。只有门禁通过后，脚本才启动 50 个正式运行；任一前置步骤失败都会停止。
+确认远程提交包含本节所述卸载参数与 Utility-Safe FPTAS，且 `git status --short` 没有意外修改。脚本将先执行全量测试，然后运行 EMNIST、seed 777、25 轮的 DICFL 预实验并调用模式 2.5 门禁。门禁要求纯 FPTAS、`utility_guard=exact_prune`、无 Stable 补齐、所有被选客户端通过安全准入、精确预测效用与实现效用一致、逐轮平台效用非负，并核验 IR、支付/预算、容量和碳守恒。允许有审计原因的效用空轮；空轮的训练贡献、碳排、支付和平台效用必须均为零。只有门禁通过后，脚本才启动 50 个正式运行；任一前置步骤失败都会停止。
 
 推荐使用以下后台运行指令：
 
@@ -243,12 +243,12 @@ git status --short
 cd "$PROJECT_DIR"
 mkdir -p server_logs
 chmod +x scripts/autodl_s2_main_core.sh
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_theory_aligned_v3.log 2>&1 &
-echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
-tail -f server_logs/s2_main_core_theory_aligned_v3.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4.log 2>&1 &
+echo $! > server_logs/s2_main_core_utility_safe_v4.pid
+tail -f server_logs/s2_main_core_utility_safe_v4.log
 ```
 
-正式结果包的实验名为 `s2_main_core_theory_aligned_v3`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 只产生 DICFL 的 10 个运行，不能用于S2五方法主表；`autodl_s2_main_core_dicfl_stable_v2.sh` 仅为历史诊断脚本，禁止用于主实验。
+正式结果包的实验名为 `s2_main_core_utility_safe_v4`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_utility_safe_v4.sh` 只产生 DICFL 的 10 个运行，不能用于 S2 五方法主表；旧 `autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 与 `autodl_s2_main_core_dicfl_stable_v2.sh` 仅用于历史复现或诊断，禁止用于当前主实验。
 
 主实验脚本启用 `--offload_client_models`：客户端模型常驻 CPU，每次仅将当前训练的客户端迁移到 GPU，训练后立即回迁，并由 GPU 全局模型直接完成原有留出集评估。该选项只改变模型存储和设备迁移，不改变客户端总数、采样率、AlexNet、输入尺寸、batch size、学习率、动态宽度、选择机制或碳核算公式。每个运行的 `run_config.json` 会记录此选项；日志还会打印客户端模型的预计 CPU 占用。
 
@@ -286,6 +286,10 @@ python ./run_incentive_benchmark_suite.py \
     --selection_rule fptas \
     --min_selected_clients 0 \
     --min_model_coverage 0 \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
     --platform_value_max 100 \
     --saturation_xi 10 \
     --platform_carbon_weight 1.0 \
@@ -305,7 +309,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_theory_aligned_v3 \
+    --experiment_name s2_main_core_utility_safe_v4 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -368,7 +372,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_extended_theory_aligned_v3 \
+    --experiment_name s2_main_extended_utility_safe_v4 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -635,7 +639,7 @@ AutoDL 断开网页终端后，前台进程可能中断。正式长实验建议�
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_theory_aligned_v3.log 2>&1 &
-echo $! > server_logs/s2_main_core_theory_aligned_v3.pid
-tail -f server_logs/s2_main_core_theory_aligned_v3.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4.log 2>&1 &
+echo $! > server_logs/s2_main_core_utility_safe_v4.pid
+tail -f server_logs/s2_main_core_utility_safe_v4.log
 ```

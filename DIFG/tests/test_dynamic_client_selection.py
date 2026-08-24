@@ -14,6 +14,7 @@ from incentive import (
     cardinality_knapsack_fptas,
     drift_plus_penalty_value,
     exact_round_model_benefit,
+    exact_round_platform_utility,
     marginal_benefit_weight,
     update_budget_queue,
     update_participation_queue,
@@ -118,6 +119,20 @@ def test_saturating_benefit_has_declining_marginal_weight():
     gain = exact_round_model_benefit(20.0, 2.0, value_max=100.0, saturation_xi=10.0)
     assert early > late > 0.0
     assert gain > 0.0
+
+
+def test_exact_round_platform_utility_includes_carbon_and_payment():
+    utility = exact_round_platform_utility(
+        cumulative_contribution=20.0,
+        round_contribution=2.0,
+        round_carbon_cost=1.5,
+        round_payment=2.0,
+        value_max=100.0,
+        saturation_xi=10.0,
+        carbon_weight=0.5,
+    )
+    benefit = exact_round_model_benefit(20.0, 2.0, 100.0, 10.0)
+    assert utility == pytest.approx(benefit - 0.75 - 2.0)
 
 
 def test_incentive_parameters_enforce_beta_below_platform_carbon_weight():
@@ -251,6 +266,116 @@ def _stable_record(client_id, p_i, payment, drift):
         "drift_value": drift,
         "drift_value_positive": max(drift, 0.0),
     }
+
+
+def _utility_record(client_id, contribution, carbon_cost, payment, drift):
+    return {
+        "client_id": client_id,
+        "p_i": 1.0,
+        "payment": payment,
+        "utility": 0.1,
+        "contribution": contribution,
+        "carbon_cost": carbon_cost,
+        "drift_value": drift,
+        "drift_value_positive": max(drift, 0.0),
+    }
+
+
+def _utility_safe_aggregator(selection_rule="fptas", guard="exact_prune"):
+    aggregator = FjordAggregator.__new__(FjordAggregator)
+    aggregator.incentive_config = IncentiveConfig(
+        mechanism="Fair-Incentive-FedGreen",
+        selection_rule=selection_rule,
+        utility_guard=guard,
+        min_selected_clients=2 if selection_rule == "fptas_stable" else 0,
+        min_model_coverage=0.0,
+        round_budget=20.0,
+        total_budget=100.0,
+        total_rounds=10,
+        platform_value_max=100.0,
+        saturation_xi=10.0,
+        platform_carbon_weight=1.0,
+    )
+    aggregator.n_clients_per_round = 2
+    aggregator.total_payment = 0.0
+    aggregator.cumulative_contribution = 20.0
+    aggregator.round_selection_diagnostics = {}
+    return aggregator
+
+
+def test_utility_safe_gate_rejects_negative_platform_value_despite_large_drift():
+    aggregator = _utility_safe_aggregator()
+    records = [
+        _utility_record(0, contribution=1.0, carbon_cost=0.0, payment=0.1, drift=1.0),
+        _utility_record(1, contribution=0.1, carbon_cost=0.0, payment=2.0, drift=100.0),
+    ]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert [record["client_id"] for record in selected] == [0]
+    assert records[1]["utility_safe_eligible"] == 0
+    assert aggregator.round_selection_diagnostics["utility_guard_rejected_candidates"] == 1
+    assert aggregator._exact_selected_platform_utility(selected) > 0.0
+    assert aggregator._exact_selected_platform_utility(selected) >= sum(
+        record["utility_safe_value"] for record in selected
+    )
+
+
+def test_exact_utility_guard_prunes_worst_marginal_client():
+    aggregator = _utility_safe_aggregator()
+    selected = [
+        _utility_record(0, contribution=1.0, carbon_cost=0.0, payment=0.1, drift=1.0),
+        _utility_record(1, contribution=0.0, carbon_cost=0.0, payment=2.0, drift=100.0),
+    ]
+    diagnostics = {}
+
+    guarded = aggregator._apply_utility_guard(selected, diagnostics)
+
+    assert [record["client_id"] for record in guarded] == [0]
+    assert selected[1]["removed_by_utility_guard"] == 1
+    assert diagnostics["utility_guard_postcheck_activated"] == 1
+    assert diagnostics["predicted_exact_utility"] > 0.0
+
+
+def test_exact_utility_guard_returns_empty_set_when_no_nonempty_set_is_profitable():
+    aggregator = _utility_safe_aggregator()
+    selected = [
+        _utility_record(0, contribution=0.0, carbon_cost=1.0, payment=1.0, drift=10.0),
+        _utility_record(1, contribution=0.0, carbon_cost=1.0, payment=1.0, drift=9.0),
+    ]
+    diagnostics = {}
+
+    guarded = aggregator._apply_utility_guard(selected, diagnostics)
+
+    assert guarded == []
+    assert diagnostics["predicted_exact_utility"] == pytest.approx(0.0)
+    assert diagnostics["utility_guard_skip_reason"] == "non_positive_exact_platform_utility"
+
+
+def test_stable_fill_cannot_bypass_utility_safe_admission():
+    aggregator = _utility_safe_aggregator(selection_rule="fptas_stable")
+    records = [
+        _utility_record(0, contribution=1.0, carbon_cost=0.0, payment=0.1, drift=1.0),
+        _utility_record(1, contribution=0.1, carbon_cost=0.0, payment=2.0, drift=100.0),
+    ]
+
+    selected = aggregator._select_candidate_records(records)
+
+    assert [record["client_id"] for record in selected] == [0]
+    assert records[1]["selected_by_stability_fill"] == 0
+    assert "selected_count=" in aggregator.round_selection_diagnostics["stability_shortfall"]
+
+
+def test_utility_safe_gate_can_resume_when_current_cost_falls():
+    aggregator = _utility_safe_aggregator()
+    high_cost = [_utility_record(0, contribution=1.0, carbon_cost=2.0, payment=0.1, drift=5.0)]
+    low_cost = [_utility_record(0, contribution=1.0, carbon_cost=0.1, payment=0.1, drift=5.0)]
+
+    assert aggregator._select_candidate_records(high_cost) == []
+    resumed = aggregator._select_candidate_records(low_cost)
+
+    assert [record["client_id"] for record in resumed] == [0]
+    assert aggregator._exact_selected_platform_utility(resumed) > 0.0
 
 
 def _stable_aggregator(round_budget=10.0):

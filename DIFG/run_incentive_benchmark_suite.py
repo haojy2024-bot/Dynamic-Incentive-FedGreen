@@ -120,6 +120,10 @@ def _build_command(args, dataset, mechanism, seed, experiment_group, task_id, ex
         str(args.min_selected_clients),
         "--min_model_coverage",
         str(args.min_model_coverage),
+        "--utility_guard",
+        args.utility_guard,
+        "--min_round_platform_utility",
+        str(args.min_round_platform_utility),
         "--platform_value_max",
         str(args.platform_value_max),
         "--saturation_xi",
@@ -325,6 +329,12 @@ def parse_args():
     parser.add_argument("--selection_rule", default="fptas")
     parser.add_argument("--min_selected_clients", type=int, default=0)
     parser.add_argument("--min_model_coverage", type=float, default=0.0)
+    parser.add_argument(
+        "--utility_guard",
+        choices=("none", "exact_prune", "skip_round"),
+        default="none",
+    )
+    parser.add_argument("--min_round_platform_utility", type=float, default=0.0)
     parser.add_argument("--platform_value_max", type=float, default=100.0)
     parser.add_argument("--saturation_xi", type=float, default=10.0)
     parser.add_argument("--platform_carbon_weight", type=float, default=1.0)

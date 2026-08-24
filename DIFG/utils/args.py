@@ -303,6 +303,18 @@ def parse_args(args_list=None):
         help="minimum max natural p_i requested by fptas_stable",
     )
     parser.add_argument(
+        "--utility_guard",
+        choices=("none", "exact_prune", "skip_round"),
+        default="none",
+        help="utility-safe FPTAS guard; exact_prune removes worst marginal clients before skipping",
+    )
+    parser.add_argument(
+        "--min_round_platform_utility",
+        type=float,
+        default=0.0,
+        help="strict lower threshold for a non-empty selected set's exact platform utility",
+    )
+    parser.add_argument(
         "--platform_value_max",
         help="saturating platform benefit upper bound V_max",
         type=float,

@@ -25,6 +25,7 @@ from incentive import (
     client_utility,
     drift_plus_penalty_value,
     exact_round_model_benefit,
+    exact_round_platform_utility,
     green_payment,
     green_scores,
     linearized_green_value,
@@ -642,6 +643,10 @@ class FjordAggregator(Aggregator):
                 "participation_queue": participation_queue,
                 "marginal_weight": self.round_omega,
                 "linearized_value": linearized_value,
+                "safe_marginal_weight": self.round_omega,
+                "utility_safe_value": linearized_value,
+                "utility_safe_eligible": 1,
+                "removed_by_utility_guard": 0,
                 "drift_value": drift_value,
                 "drift_value_positive": max(drift_value, 0.0),
                 "green_score": drift_value if config.uses_fptas else 0.0,
@@ -703,18 +708,64 @@ class FjordAggregator(Aggregator):
                 not requires_budget or 0.0 <= record["payment"] <= round_budget
             )
             record["positive_objective"] = int(record.get("drift_value_positive", 0.0) > 0.0)
-            record["solver_feasible"] = int(
+            record["removed_by_utility_guard"] = 0
+
+        base_eligible_records = [
+            record for record in candidate_records
+            if record["ir_feasible"] and record["budget_feasible"]
+        ]
+        safe_delta_upper_bound = sum(sorted(
+            (max(float(record.get("contribution", 0.0)), 0.0) for record in base_eligible_records),
+            reverse=True,
+        )[:self.n_clients_per_round])
+        safe_marginal_weight = marginal_benefit_weight(
+            getattr(self, "cumulative_contribution", 0.0) + safe_delta_upper_bound,
+            config.platform_value_max,
+            config.saturation_xi,
+        )
+        for record in candidate_records:
+            safe_value = linearized_green_value(
+                record.get("contribution", 0.0),
+                record.get("carbon_cost", 0.0),
+                record.get("payment", 0.0),
+                safe_marginal_weight,
+                config.platform_carbon_weight,
+            )
+            record["safe_marginal_weight"] = safe_marginal_weight
+            record["utility_safe_value"] = safe_value
+            record["utility_safe_eligible"] = int(
                 record["ir_feasible"]
                 and record["budget_feasible"]
+                and (safe_value > 0.0 or not config.utility_guard_enabled)
+            )
+            record["solver_feasible"] = int(
+                record["utility_safe_eligible"]
                 and (record["positive_objective"] or not config.uses_fptas)
             )
+        safe_candidate_count = sum(
+            record["utility_safe_eligible"] for record in candidate_records
+        )
+        guard_rejected_candidates = sum(
+            record["ir_feasible"]
+            and record["budget_feasible"]
+            and not record["utility_safe_eligible"]
+            for record in candidate_records
+        )
         self.round_selection_diagnostics = {
             "candidate_count": len(candidate_records),
             "available_count": len(candidate_records),
-            "eligible_count": sum(
-                record["ir_feasible"] and record["budget_feasible"]
-                for record in candidate_records
-            ),
+            "eligible_count": len(base_eligible_records),
+            "utility_safe_candidate_count": safe_candidate_count,
+            "utility_guard_rejected_candidates": guard_rejected_candidates,
+            "safe_delta_upper_bound": safe_delta_upper_bound,
+            "safe_marginal_weight": safe_marginal_weight,
+            "utility_guard_activated": int(guard_rejected_candidates > 0),
+            "utility_guard_postcheck_activated": 0,
+            "pre_guard_selected_clients": 0,
+            "post_guard_selected_clients": 0,
+            "predicted_exact_utility_pre_guard": 0.0,
+            "predicted_exact_utility": 0.0,
+            "utility_guard_skip_reason": "",
             "feasible_count": sum(record["solver_feasible"] for record in candidate_records),
             "max_items": self.n_clients_per_round,
             "effective_budget": round_budget,
@@ -725,6 +776,10 @@ class FjordAggregator(Aggregator):
             "payment": 0.0,
         }
         if not candidate_records:
+            if config.utility_guard_enabled:
+                self.round_selection_diagnostics["utility_guard_skip_reason"] = (
+                    "no_available_candidate"
+                )
             if config.uses_stable_fptas:
                 reasons = []
                 if config.min_selected_clients > 0:
@@ -780,7 +835,7 @@ class FjordAggregator(Aggregator):
         if config.uses_fptas:
             feasible_records = [
                 record for record in candidate_records
-                if record["ir_feasible"] and record["budget_feasible"]
+                if record["utility_safe_eligible"]
             ]
 
             max_value = max(
@@ -794,15 +849,18 @@ class FjordAggregator(Aggregator):
                     self.n_clients_per_round,
                     max_value,
                 )
-            selected, diagnostics = cardinality_knapsack_fptas(
+            selected, solver_diagnostics = cardinality_knapsack_fptas(
                 feasible_records,
                 budget=round_budget,
                 max_items=self.n_clients_per_round,
                 epsilon=epsilon,
             )
+            diagnostics = dict(self.round_selection_diagnostics)
+            diagnostics.update(solver_diagnostics)
             diagnostics["effective_budget"] = round_budget
             diagnostics["available_count"] = len(candidate_records)
-            diagnostics["eligible_count"] = len(feasible_records)
+            diagnostics["eligible_count"] = len(base_eligible_records)
+            diagnostics["utility_safe_candidate_count"] = len(feasible_records)
             diagnostics["feasible_count"] = sum(
                 record["solver_feasible"] for record in candidate_records
             )
@@ -822,6 +880,7 @@ class FjordAggregator(Aggregator):
                     round_budget,
                     diagnostics,
                 )
+            selected = self._apply_utility_guard(selected, diagnostics)
             self.round_selection_diagnostics = diagnostics
             return selected
 
@@ -869,6 +928,86 @@ class FjordAggregator(Aggregator):
             for record in selected
         )
         self.round_selection_diagnostics["payment"] = budget_used
+        return selected
+
+    def _exact_selected_platform_utility(self, selected):
+        config = self.incentive_config
+        return exact_round_platform_utility(
+            getattr(self, "cumulative_contribution", 0.0),
+            sum(float(record.get("contribution", 0.0)) for record in selected),
+            sum(float(record.get("carbon_cost", 0.0)) for record in selected),
+            sum(float(record.get("payment", 0.0)) for record in selected),
+            config.platform_value_max,
+            config.saturation_xi,
+            config.platform_carbon_weight,
+        )
+
+    def _apply_utility_guard(self, selected, diagnostics):
+        """Enforce exact non-negative platform surplus before local training."""
+        config = self.incentive_config
+        selected = list(selected)
+        pre_guard_utility = self._exact_selected_platform_utility(selected)
+        diagnostics.update({
+            "pre_guard_selected_clients": len(selected),
+            "post_guard_selected_clients": len(selected),
+            "predicted_exact_utility_pre_guard": pre_guard_utility,
+            "predicted_exact_utility": pre_guard_utility,
+        })
+        if not config.utility_guard_enabled:
+            return selected
+
+        threshold = float(config.min_round_platform_utility)
+        if not selected:
+            if diagnostics.get("eligible_count", 0) == 0:
+                diagnostics["utility_guard_skip_reason"] = "no_ir_budget_eligible_candidate"
+            elif diagnostics.get("utility_safe_candidate_count", 0) == 0:
+                diagnostics["utility_guard_skip_reason"] = "no_utility_safe_candidate"
+            else:
+                diagnostics["utility_guard_skip_reason"] = "no_positive_drift_candidate"
+            return selected
+        if pre_guard_utility > threshold + config.epsilon:
+            return selected
+
+        diagnostics["utility_guard_activated"] = 1
+        diagnostics["utility_guard_postcheck_activated"] = 1
+        if config.utility_guard == "skip_round":
+            for record in selected:
+                record["removed_by_utility_guard"] = 1
+            selected = []
+        else:
+            while selected and self._exact_selected_platform_utility(selected) <= threshold + config.epsilon:
+                current_utility = self._exact_selected_platform_utility(selected)
+                ranked_removals = []
+                for record in selected:
+                    without_record = [item for item in selected if item is not record]
+                    marginal_utility = (
+                        current_utility - self._exact_selected_platform_utility(without_record)
+                    )
+                    ranked_removals.append((
+                        marginal_utility,
+                        -float(record.get("payment", 0.0)),
+                        str(record.get("client_id", "")),
+                        record,
+                    ))
+                victim = min(ranked_removals, key=lambda item: item[:3])[-1]
+                victim["removed_by_utility_guard"] = 1
+                selected.remove(victim)
+
+        post_guard_utility = self._exact_selected_platform_utility(selected)
+        diagnostics.update({
+            "post_guard_selected_clients": len(selected),
+            "predicted_exact_utility": post_guard_utility,
+            "payment": sum(float(record.get("payment", 0.0)) for record in selected),
+            "realized_objective": sum(
+                float(record.get("drift_value", 0.0)) for record in selected
+            ),
+        })
+        if not selected:
+            diagnostics["utility_guard_skip_reason"] = "non_positive_exact_platform_utility"
+        if config.uses_stable_fptas and len(selected) < config.min_selected_clients:
+            suffix = "utility_guard_pruned_below_stability_target"
+            existing = diagnostics.get("stability_shortfall", "")
+            diagnostics["stability_shortfall"] = ";".join(filter(None, [existing, suffix]))
         return selected
 
     def _apply_stability_guarantees(self, core, feasible_records, round_budget, diagnostics):
@@ -1006,6 +1145,14 @@ class FjordAggregator(Aggregator):
             return "individual_budget"
         if (
             self.incentive_config is not None
+            and self.incentive_config.utility_guard_enabled
+            and not record.get("utility_safe_eligible", 0)
+        ):
+            return "utility_unsafe"
+        if record.get("removed_by_utility_guard", 0):
+            return "removed_by_utility_guard"
+        if (
+            self.incentive_config is not None
             and self.incentive_config.uses_fptas
             and not record.get("positive_objective", 0)
         ):
@@ -1023,7 +1170,17 @@ class FjordAggregator(Aggregator):
             queue_before = self.round_participation_queues_before.get(client.clientID, 0.0)
             queue_after = self.participation_queues.get(client.clientID, queue_before)
             selected_count_after = client.selected_count
-            eligible = int(record.get("ir_feasible", 0) and record.get("budget_feasible", 0))
+            eligible = int(
+                record.get("ir_feasible", 0)
+                and record.get("budget_feasible", 0)
+                and (
+                    not (
+                        self.incentive_config is not None
+                        and self.incentive_config.utility_guard_enabled
+                    )
+                    or record.get("utility_safe_eligible", 0)
+                )
+            )
             rows.append({
                 "round": self.c_round,
                 "client_id": client.clientID,
@@ -1052,7 +1209,11 @@ class FjordAggregator(Aggregator):
                 "green_score": record.get("green_score"),
                 "fairness_bonus": record.get("fairness_bonus"),
                 "marginal_weight": record.get("marginal_weight"),
+                "safe_marginal_weight": record.get("safe_marginal_weight"),
                 "linearized_value": record.get("linearized_value"),
+                "utility_safe_value": record.get("utility_safe_value"),
+                "utility_safe_eligible": record.get("utility_safe_eligible"),
+                "removed_by_utility_guard": record.get("removed_by_utility_guard", 0),
                 "drift_value": record.get("drift_value"),
                 "drift_value_positive": record.get("drift_value_positive"),
                 "ir_feasible": record.get("ir_feasible"),
@@ -1240,6 +1401,10 @@ class FjordAggregator(Aggregator):
                     candidate is not None
                     and candidate.get("ir_feasible", 0)
                     and candidate.get("budget_feasible", 0)
+                    and (
+                        not config.utility_guard_enabled
+                        or candidate.get("utility_safe_eligible", 0)
+                    )
                 )
                 self.availability_counts[client_id] += available
                 self.eligibility_counts[client_id] += eligible
@@ -1298,6 +1463,13 @@ class FjordAggregator(Aggregator):
                 and max_selected_p + config.epsilon >= config.min_model_coverage
             )
         )
+        fairness_shortfall_clients = sum(
+            float(queue) > (config.epsilon if config is not None else 1e-8)
+            for queue in self.participation_queues.values()
+        )
+        fairness_shortfall_total = sum(
+            float(queue) for queue in self.participation_queues.values()
+        )
         self.round_global_record = {
             "round": self.c_round,
             "total_carbon": round_carbon,
@@ -1322,6 +1494,13 @@ class FjordAggregator(Aggregator):
             "mean_participation_queue_before": float(np.mean(list(self.round_participation_queues_before.values()))) if self.round_participation_queues_before else 0.0,
             "mean_participation_queue_after": float(np.mean(list(self.participation_queues.values()))) if self.participation_queues else 0.0,
             "mean_participation_queue": float(np.mean(list(self.participation_queues.values()))) if self.participation_queues else 0.0,
+            "fairness_shortfall_clients": fairness_shortfall_clients,
+            "fairness_shortfall_total": fairness_shortfall_total,
+            "fairness_shortfall_reason": (
+                self.round_selection_diagnostics.get("utility_guard_skip_reason", "")
+                or "eligibility_conditioned_participation_debt"
+                if fairness_shortfall_clients > 0 else ""
+            ),
             "round_fptas_epsilon": self.round_selection_diagnostics.get("epsilon", 0.0),
             "fptas_kappa": self.round_selection_diagnostics.get("kappa", 0.0),
             "scaled_selection_objective": self.round_selection_diagnostics.get("scaled_objective", 0),
@@ -1338,6 +1517,39 @@ class FjordAggregator(Aggregator):
             "selection_capacity": self.round_selection_diagnostics.get("max_items", 0),
             "effective_round_budget": self.round_selection_diagnostics.get("effective_budget", 0.0),
             "solver_payment": self.round_selection_diagnostics.get("payment", 0.0),
+            "utility_safe_candidates": self.round_selection_diagnostics.get(
+                "utility_safe_candidate_count", 0
+            ),
+            "utility_guard_rejected_candidates": self.round_selection_diagnostics.get(
+                "utility_guard_rejected_candidates", 0
+            ),
+            "safe_delta_upper_bound": self.round_selection_diagnostics.get(
+                "safe_delta_upper_bound", 0.0
+            ),
+            "safe_marginal_weight": self.round_selection_diagnostics.get(
+                "safe_marginal_weight", 0.0
+            ),
+            "pre_guard_selected_clients": self.round_selection_diagnostics.get(
+                "pre_guard_selected_clients", len(selected_records)
+            ),
+            "post_guard_selected_clients": self.round_selection_diagnostics.get(
+                "post_guard_selected_clients", len(selected_records)
+            ),
+            "predicted_exact_utility_pre_guard": self.round_selection_diagnostics.get(
+                "predicted_exact_utility_pre_guard", platform_utility
+            ),
+            "predicted_exact_utility": self.round_selection_diagnostics.get(
+                "predicted_exact_utility", platform_utility
+            ),
+            "utility_guard_activated": self.round_selection_diagnostics.get(
+                "utility_guard_activated", 0
+            ),
+            "utility_guard_postcheck_activated": self.round_selection_diagnostics.get(
+                "utility_guard_postcheck_activated", 0
+            ),
+            "utility_guard_skip_reason": self.round_selection_diagnostics.get(
+                "utility_guard_skip_reason", ""
+            ),
             "selected_clients": len(selected_records),
             "core_selected_clients": self.round_selection_diagnostics.get("core_selected_count", 0),
             "stability_fill_clients": self.round_selection_diagnostics.get("stability_fill_count", 0),

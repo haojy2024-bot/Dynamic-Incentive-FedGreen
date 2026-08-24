@@ -240,6 +240,8 @@ def build_incentive_config(args_):
         cafe_initial_queue=args_.cafe_initial_queue,
         min_selected_clients=args_.min_selected_clients,
         min_model_coverage=args_.min_model_coverage,
+        utility_guard=args_.utility_guard,
+        min_round_platform_utility=args_.min_round_platform_utility,
         lr_schedule_clock=args_.lr_schedule_clock,
         fixed_participation_cost=args_.fixed_participation_cost,
         privacy_opportunity_cost=args_.privacy_opportunity_cost,
@@ -606,6 +608,8 @@ def _experiment_metadata(
         "cafe_initial_queue": config.cafe_initial_queue,
         "min_selected_clients": config.min_selected_clients,
         "min_model_coverage": config.min_model_coverage,
+        "utility_guard": config.utility_guard,
+        "min_round_platform_utility": config.min_round_platform_utility,
         "lr_schedule_clock": config.lr_schedule_clock,
     }
 
@@ -689,6 +693,30 @@ def _summarize_run(args_, config, global_rows, client_rows, clients):
         "stability_shortfall_rounds": sum(
             not bool(int(row.get("stability_constraints_met", 1))) for row in global_rows
         ),
+        "utility_guard_activation_rounds": sum(
+            bool(int(row.get("utility_guard_activated", 0))) for row in global_rows
+        ),
+        "utility_guard_postcheck_rounds": sum(
+            bool(int(row.get("utility_guard_postcheck_activated", 0))) for row in global_rows
+        ),
+        "utility_guard_skip_rounds": sum(
+            bool(str(row.get("utility_guard_skip_reason", ""))) for row in global_rows
+        ),
+        "min_round_platform_utility_observed": min(
+            [float(row.get("platform_utility", 0.0)) for row in global_rows] or [0.0]
+        ),
+        "cumulative_utility_decrease_rounds": sum(
+            float(row.get("platform_utility", 0.0)) < -config.epsilon
+            for row in global_rows
+        ),
+        "fairness_shortfall_rounds": sum(
+            float(row.get("fairness_shortfall_total", 0.0)) > config.epsilon
+            for row in global_rows
+        ),
+        "max_fairness_shortfall_total": max(
+            [float(row.get("fairness_shortfall_total", 0.0)) for row in global_rows]
+            or [0.0]
+        ),
         "min_selected_count": min(round_selected_counts or [0]),
         "mean_selected_count": float(np.mean(round_selected_counts or [0])),
         "min_max_selected_p": min(round_max_selected_p or [0.0]),
@@ -714,6 +742,7 @@ def _result_fieldnames():
         "oort_preferred_duration", "oort_pacer_step", "oort_pacer_window",
         "oort_duration_ema", "cafe_utility_weight", "cafe_carbon_budget_ratio",
         "cafe_initial_queue", "min_selected_clients", "min_model_coverage",
+        "utility_guard", "min_round_platform_utility",
         "lr_schedule_clock", "fixed_participation_cost", "privacy_opportunity_cost",
     ]
     global_fields = [
@@ -725,10 +754,16 @@ def _result_fieldnames():
         "social_welfare", "budget_used", "participation_gini", "budget_queue_before",
         "budget_queue_after", "budget_queue", "mean_participation_queue_before",
         "mean_participation_queue_after", "mean_participation_queue", "round_fptas_epsilon",
+        "fairness_shortfall_clients", "fairness_shortfall_total", "fairness_shortfall_reason",
         "fptas_kappa", "scaled_selection_objective", "selection_objective",
         "core_selection_objective", "realized_selection_objective",
         "selection_candidates", "available_clients", "eligible_clients", "feasible_clients",
         "selection_capacity", "effective_round_budget", "solver_payment", "selected_clients",
+        "utility_safe_candidates", "utility_guard_rejected_candidates",
+        "safe_delta_upper_bound", "safe_marginal_weight", "pre_guard_selected_clients",
+        "post_guard_selected_clients", "predicted_exact_utility_pre_guard",
+        "predicted_exact_utility", "utility_guard_activated",
+        "utility_guard_postcheck_activated", "utility_guard_skip_reason",
         "core_selected_clients", "stability_fill_clients", "coverage_anchor_client_id",
         "max_selected_p", "actual_parameter_coverage", "stability_constraints_met",
         "stability_shortfall", "learning_rate",
@@ -744,6 +779,8 @@ def _result_fieldnames():
         "candidate_computation_carbon", "candidate_carbon_cost", "candidate_private_cost",
         "payment", "utility", "carbon", "communication_carbon", "computation_carbon",
         "carbon_cost", "green_score", "fairness_bonus", "marginal_weight",
+        "safe_marginal_weight", "utility_safe_value", "utility_safe_eligible",
+        "removed_by_utility_guard",
         "linearized_value", "drift_value", "drift_value_positive", "ir_feasible",
         "budget_feasible", "positive_objective", "solver_feasible",
         "selection_policy", "selection_score", "payment_applicable",
@@ -763,6 +800,10 @@ def _result_fieldnames():
         "final_mean_participation_queue", "final_cafe_carbon_queue",
         "cafe_effective_carbon_budget", "cafe_effective_carbon_cost_budget",
         "final_oort_preferred_duration", "empty_rounds", "stability_shortfall_rounds",
+        "utility_guard_activation_rounds", "utility_guard_postcheck_rounds",
+        "utility_guard_skip_rounds", "min_round_platform_utility_observed",
+        "cumulative_utility_decrease_rounds",
+        "fairness_shortfall_rounds", "max_fairness_shortfall_total",
         "min_selected_count", "mean_selected_count", "min_max_selected_p",
         "mean_max_selected_p", "max_single_round_accuracy_drop",
         "target_accuracy", "target_round", "target_carbon",

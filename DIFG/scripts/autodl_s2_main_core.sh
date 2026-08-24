@@ -32,6 +32,8 @@ COMMON_ARGS=(
     --selection_rule fptas
     --min_selected_clients 0
     --min_model_coverage 0
+    --utility_guard exact_prune
+    --min_round_platform_utility 0
     --platform_value_max 100
     --saturation_xi 10
     --platform_carbon_weight 1.0
@@ -84,6 +86,6 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_carbon_budget_ratio 0.7 \
     --cafe_initial_queue 0.1 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_theory_aligned_v3 \
+    --experiment_name s2_main_core_utility_safe_v4 \
     "${COMMON_ARGS[@]}" \
     "${EXTRA_ARGS[@]}"
