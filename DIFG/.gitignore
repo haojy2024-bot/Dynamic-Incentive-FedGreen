@@ -14,6 +14,7 @@ data/**/PREPROCESS_STATE.md
 logs_emnist/test
 logs_emnist/train
 logs_cifar10/
+experiment_results/
 
 # Don't track files with these extensioons
 *.ipynb
