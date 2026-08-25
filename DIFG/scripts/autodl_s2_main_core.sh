@@ -42,7 +42,7 @@ COMMON_ARGS=(
     --fptas_epsilon 0.1
     --fptas_additive_tolerance 10
     --carbon_utility_scale 0.01
-    --max_clients 200
+    --max_clients 100
     --skip_analysis
 )
 
@@ -73,7 +73,7 @@ python ./scripts/validate_dicfl_theory_aligned_gate.py --results_root "$PREFLIGH
 
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
-    --seeds "1234,2024,3407,45231,9876" \
+    --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --oort_exploration_rate 0.2 \
