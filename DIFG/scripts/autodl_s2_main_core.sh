@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
+PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen-clean/DIFG}"
 cd "$PROJECT_DIR"
 
 python -m pytest tests -q -p no:cacheprovider --basetemp "/tmp/dicfl_s2_main_pytest_$$"
