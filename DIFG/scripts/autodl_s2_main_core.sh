@@ -34,14 +34,14 @@ COMMON_ARGS=(
     --min_model_coverage 0
     --utility_guard exact_prune
     --min_round_platform_utility 0
-    --platform_value_max 100
-    --saturation_xi 10
+    --platform_value_max 500
+    --saturation_xi 100
     --platform_carbon_weight 1.0
     --lyapunov_nu 1.0
     --min_participation_rate 0.05
     --fptas_epsilon 0.1
     --fptas_additive_tolerance 10
-    --carbon_utility_scale 0.01
+    --carbon_utility_scale 0.005
     --max_clients 100
     --skip_analysis
 )
