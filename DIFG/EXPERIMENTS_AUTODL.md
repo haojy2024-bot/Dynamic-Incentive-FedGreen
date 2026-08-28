@@ -235,9 +235,17 @@ git rev-parse --short HEAD
 git status --short
 ```
 
-确认远程提交包含本节所述卸载参数与 Utility-Safe FPTAS，且 `git status --short` 没有意外修改。脚本将先执行全量测试，然后运行 EMNIST、seed 777、25 轮的 DICFL 预实验并调用模式 2.5 门禁。门禁要求纯 FPTAS、`utility_guard=exact_prune`、无 Stable 补齐、所有被选客户端通过安全准入、精确预测效用与实现效用一致、逐轮平台效用非负，并核验 IR、支付/预算、容量和碳守恒。允许有审计原因的效用空轮；空轮的训练贡献、碳排、支付和平台效用必须均为零。只有门禁通过后，脚本才启动 50 个正式运行；任一前置步骤失败都会停止。
+确认远程提交包含本节所述卸载参数与 Utility-Safe FPTAS，且 `git status --short` 没有意外修改。当前 `scripts/autodl_s2_main_core.sh` 已移除脚本内置门禁，执行后会直接启动正式主实验。若需要保留审计链条，应在运行主实验前手动执行全量测试，并单独运行 EMNIST、seed 777、25 轮的 DICFL 预实验，再调用 `scripts/validate_dicfl_theory_aligned_gate.py`。门禁要求纯 FPTAS、`utility_guard=exact_prune`、无 Stable 补齐、所有被选客户端通过安全准入、精确预测效用与实现效用一致、逐轮平台效用非负，并核验 IR、支付/预算、容量和碳守恒。允许有审计原因的效用空轮；空轮的训练贡献、碳排、支付和平台效用必须均为零。
 
-推荐使用以下后台运行指令：
+前台运行时，可直接执行：
+
+```bash
+cd "$PROJECT_DIR"
+chmod +x scripts/autodl_s2_main_core.sh
+bash scripts/autodl_s2_main_core.sh
+```
+
+正式长任务推荐使用以下后台运行指令：
 
 ```bash
 cd "$PROJECT_DIR"
@@ -254,7 +262,7 @@ tail -f server_logs/s2_main_core_utility_safe_v4.log
 
 ### 6.2 正式阶段参数展开
 
-以下命令显式展开 `autodl_s2_main_core.sh` 正式运行阶段的参数及其零值默认项；脚本开头的全量测试和 25 轮门禁未在此重复展开：
+以下命令显式展开 `autodl_s2_main_core.sh` 的正式运行参数及其零值默认项；当前脚本已移除内置全量测试和 25 轮门禁：
 
 ```bash
 cd "$PROJECT_DIR"

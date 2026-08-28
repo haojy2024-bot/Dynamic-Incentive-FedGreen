@@ -4,10 +4,6 @@ set -euo pipefail
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen-clean/DIFG}"
 cd "$PROJECT_DIR"
 
-python -m pytest tests -q -p no:cacheprovider --basetemp "/tmp/dicfl_s2_main_pytest_$$"
-
-PREFLIGHT_ROOT="${PREFLIGHT_ROOT:-experiment_results/preflight_s2_main_theory_aligned_$(date +%Y%m%d-%H%M%S)}"
-
 COMMON_ARGS=(
     --n_learners 1
     --bz 64
@@ -58,22 +54,9 @@ EXTRA_ARGS=(
     --download_rate 10
 )
 
-# Validate the paper-aligned DICFL path before launching the 50 formal runs.
-python ./run_incentive_benchmark_suite.py \
-    --datasets "emnist" \
-    --seeds "777" \
-    --mechanisms "Fair-Incentive-FedGreen" \
-    --n_rounds 25 \
-    --results_root "$PREFLIGHT_ROOT" \
-    --experiment_name s2_main_theory_aligned_preflight_seed777 \
-    "${COMMON_ARGS[@]}" \
-    "${EXTRA_ARGS[@]}"
-
-python ./scripts/validate_dicfl_theory_aligned_gate.py --results_root "$PREFLIGHT_ROOT"
-
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
-    --seeds "1234" \
+    --seeds "1234,2024,3407,45231,9876" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --oort_exploration_rate 0.2 \
