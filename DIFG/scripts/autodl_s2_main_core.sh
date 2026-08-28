@@ -56,7 +56,7 @@ EXTRA_ARGS=(
 
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
-    --seeds "1234,2024,3407,45231,9876" \
+    --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --oort_exploration_rate 0.2 \
