@@ -114,8 +114,8 @@ python run_experiment.py emnist Fair-Incentive-FedGreen \
 - `CarbonAware-Selection`: uses green contribution ranking without payment.
 - `Incentive-FedGreen`: payment-induced training response, individual
   rationality filtering, drift-adjusted green value, and K-item knapsack FPTAS.
-- `Fair-Incentive-FedGreen`: additionally enables the payment fairness term and
-  availability-aware minimum-participation queue.
+- `Fair-Incentive-FedGreen`: additionally enables the eligibility-conditioned
+  participation-deficit queue. Fairness does not enter the payment formula.
 
 ## Dynamic Selection Pipeline
 
@@ -130,17 +130,33 @@ the paper-facing rule in this order:
 3. Compute the saturating-benefit marginal weight, linearized green net value,
    budget shadow cost, and participation-queue compensation.
 4. Remove clients that violate individual rationality or the effective hard
-   budget, then solve the remaining K-item knapsack problem by value scaling.
-5. Train and aggregate the selected clients, update cumulative contribution,
-   the budget queue, and availability-aware participation queues.
+   budget. With `--utility_guard exact_prune`, admit only clients with positive
+   conservative platform net value, then solve the K-item linearized knapsack.
+5. Check the exact set utility before training. If necessary, prune the set or
+   skip the round. Empty rounds add zero contribution, carbon, payment and utility.
+6. Train and aggregate the selected clients, update cumulative contribution,
+   the budget queue, and utility-safe eligibility-conditioned participation queues.
 
 `--selection_rule rank` retains the previous normalized contribution/cost
 ranking as a low-complexity baseline. `--selection_rule probability` retains
 the randomized baseline. These rules do not inherit the FPTAS guarantee.
 
-For backward compatibility, the CLI name `--incentive_gamma` is retained; it
-implements the manuscript fairness-payment coefficient \(\phi\) in
-\(\phi/\sqrt{1+h_i(t)}\).
+For backward compatibility, `--incentive_gamma` is retained but has no effect on
+the payment. The main experiment fixes alpha/beta ex ante; it does not optimize
+leader prices or solve a full dynamic Stackelberg equilibrium. Training strengths
+are conditional best responses for invited clients with estimable parameters.
+
+Platform model benefit is the increment `B(C + q) - B(C)`, where `C` is prior
+cumulative contribution, `q = sum(d_i * p_i)` and `B(C) = Vmax*C/(C+xi)`.
+It is a contribution-based proxy, not measured accuracy improvement. `xi` is a
+saturation scale. FPTAS guarantees apply only to the fixed-round linearized
+candidate-set objective, not to multi-round global platform utility.
+
+The analysis script rejects incomplete/hash-mismatched canonical client logs by
+default. Explicit `--payment_source round` reconstructs the additive raw transfer
+from verified global contribution and carbon totals, and skips client audits.
+This is ex-post settlement of native trajectories, not proof that baselines
+satisfy the same individual-rationality or response constraints.
 
 Adaptive FPTAS precision is enabled by default. It chooses a per-round epsilon
 no larger than `--fptas_epsilon` so the multiplicative loss is also bounded by

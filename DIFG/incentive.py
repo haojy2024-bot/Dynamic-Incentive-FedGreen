@@ -306,6 +306,7 @@ def green_scores(records, epsilon=1e-8, fairness_enabled=False):
 
 
 def saturating_benefit(cumulative_contribution, value_max, saturation_xi):
+    """Contribution-proxy value; xi is a saturation scale, not accuracy feedback."""
     cumulative_contribution = max(float(cumulative_contribution), 0.0)
     return float(value_max) * cumulative_contribution / (cumulative_contribution + float(saturation_xi))
 
@@ -316,6 +317,12 @@ def marginal_benefit_weight(cumulative_contribution, value_max, saturation_xi):
 
 
 def exact_round_model_benefit(cumulative_contribution, round_contribution, value_max, saturation_xi):
+    """Incremental benefit; sums telescope to B(final C)-B(initial C).
+
+    Fixed posted-price parameters induce conditional client best responses;
+    neither this accounting identity nor the FPTAS implies a leader-price or
+    multi-round global optimum.
+    """
     before = saturating_benefit(cumulative_contribution, value_max, saturation_xi)
     after = saturating_benefit(
         float(cumulative_contribution) + max(float(round_contribution), 0.0),

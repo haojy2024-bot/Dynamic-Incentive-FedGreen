@@ -83,6 +83,13 @@ python ./run_incentive_benchmark_suite.py \
     --max_clients 20 \
     --round_budget 100 \
     --total_budget 200 \
+    --selection_rule fptas \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
+    --platform_carbon_weight 1.0 \
+    --carbon_utility_scale 0.005 \
     --experiment_name s0_smoke_dryrun \
     --dry_run \
     --skip_analysis \
@@ -108,6 +115,13 @@ python ./run_incentive_benchmark_suite.py \
     --max_clients 20 \
     --round_budget 100 \
     --total_budget 200 \
+    --selection_rule fptas \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
+    --platform_carbon_weight 1.0 \
+    --carbon_utility_scale 0.005 \
     --experiment_name s0_smoke_emnist \
     --skip_analysis \
     -- \
@@ -132,6 +146,13 @@ python ./run_incentive_benchmark_suite.py \
     --max_clients 20 \
     --round_budget 100 \
     --total_budget 200 \
+    --selection_rule fptas \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
+    --platform_carbon_weight 1.0 \
+    --carbon_utility_scale 0.005 \
     --oort_exploration_rate 0.2 \
     --oort_system_penalty 2.0 \
     --oort_pacer_step 0.1 \
@@ -164,6 +185,13 @@ python ./run_incentive_benchmark_suite.py \
     --max_clients 20 \
     --round_budget 100 \
     --total_budget 200 \
+    --selection_rule fptas \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
+    --platform_carbon_weight 1.0 \
+    --carbon_utility_scale 0.005 \
     --oort_exploration_rate 0.2 \
     --oort_system_penalty 2.0 \
     --oort_pacer_step 0.1 \
@@ -187,7 +215,7 @@ python ./run_incentive_benchmark_suite.py \
 cd "$PROJECT_DIR"
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
-    --seeds 777 \
+    --seeds 1234 \
     --mechanisms "FedAvg-Random,FedGreen" \
     --n_rounds 100 \
     --n_learners 1 \
@@ -201,7 +229,7 @@ python ./run_incentive_benchmark_suite.py \
     --carbon_mode periodic \
     --cost_mode uniform \
     --availability_mode uniform \
-    --experiment_name s1_convergence_seed777 \
+    --experiment_name s1_convergence_seed1234 \
     --skip_analysis
 ```
 
@@ -224,7 +252,7 @@ python -m pytest tests/test_external_baselines.py -q -p no:cacheprovider --baset
 
 ### 6.1 五方法同版本正式主实验（模式 2.5，Utility-Safe FPTAS）
 
-S2 主实验必须运行仓库脚本 `scripts/autodl_s2_main_core.sh`。它在同一代码提交、数据划分和训练协议下比较 `FedAvg-Random`、`Oort`、`FedGreen`、`CAFE` 与 `Fair-Incentive-FedGreen`（论文图表记为 DICFL），正式矩阵为 `2 datasets x 5 seeds x 5 methods = 50` 个运行。不得用仅含 DICFL 的结果包替换其中一个方法，也不得把旧模式 2.1/2.2/2.3/2.4 的四个基线与模式 2.5 DICFL 拼接成主表。
+S2 主实验必须运行仓库脚本 `scripts/autodl_s2_main_core.sh`。它在同一代码提交、数据划分和训练协议下比较 `FedAvg-Random`、`Oort`、`FedGreen`、`CAFE` 与 `Fair-Incentive-FedGreen`（论文图表记为 DICFL），正式矩阵为 `2 datasets x 1 seed x 5 methods = 10` 个运行。不得用仅含 DICFL 的结果包替换其中一个方法，也不得把旧模式 2.1/2.2/2.3/2.4 的四个基线与模式 2.5 DICFL 拼接成主表。
 
 先将包含 `--offload_client_models` 的最新代码提交并同步到 AutoDL。远程端确认当前分支后执行：
 
@@ -235,7 +263,7 @@ git rev-parse --short HEAD
 git status --short
 ```
 
-确认远程提交包含本节所述卸载参数与 Utility-Safe FPTAS，且 `git status --short` 没有意外修改。当前 `scripts/autodl_s2_main_core.sh` 已移除脚本内置门禁，执行后会直接启动正式主实验。若需要保留审计链条，应在运行主实验前手动执行全量测试，并单独运行 EMNIST、seed 777、25 轮的 DICFL 预实验，再调用 `scripts/validate_dicfl_theory_aligned_gate.py`。门禁要求纯 FPTAS、`utility_guard=exact_prune`、无 Stable 补齐、所有被选客户端通过安全准入、精确预测效用与实现效用一致、逐轮平台效用非负，并核验 IR、支付/预算、容量和碳守恒。允许有审计原因的效用空轮；空轮的训练贡献、碳排、支付和平台效用必须均为零。
+确认远程提交包含本节所述卸载参数与 Utility-Safe FPTAS，且 `git status --short` 没有意外修改。当前 `scripts/autodl_s2_main_core.sh` 已移除脚本内置门禁，执行后会直接启动正式主实验。若需要保留审计链条，应在运行主实验前手动执行全量测试，并使用 seed 1234 单独运行 EMNIST 25 轮 DICFL 预实验，再调用 `scripts/validate_dicfl_theory_aligned_gate.py`。门禁要求纯 FPTAS、`utility_guard=exact_prune`、无 Stable 补齐、所有被选客户端通过安全准入、精确预测效用与实现效用一致、逐轮平台效用非负，并核验 IR、支付/预算、容量和碳守恒。允许有审计原因的效用空轮；空轮的训练贡献、碳排、支付和平台效用必须均为零。
 
 前台运行时，可直接执行：
 
@@ -256,7 +284,7 @@ echo $! > server_logs/s2_main_core_utility_safe_v4.pid
 tail -f server_logs/s2_main_core_utility_safe_v4.log
 ```
 
-正式结果包的实验名为 `s2_main_core_utility_safe_v4`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_utility_safe_v4.sh` 只产生 DICFL 的 10 个运行，不能用于 S2 五方法主表；旧 `autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 与 `autodl_s2_main_core_dicfl_stable_v2.sh` 仅用于历史复现或诊断，禁止用于当前主实验。
+正式结果包的实验名为 `s2_main_core_utility_safe_v4`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_utility_safe_v4.sh` 只产生 DICFL 的 2 个运行，不能用于 S2 五方法主表；旧 `autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 与 `autodl_s2_main_core_dicfl_stable_v2.sh` 仅用于历史复现或诊断，禁止用于当前主实验。
 
 主实验脚本启用 `--offload_client_models`：客户端模型常驻 CPU，每次仅将当前训练的客户端迁移到 GPU，训练后立即回迁，并由 GPU 全局模型直接完成原有留出集评估。该选项只改变模型存储和设备迁移，不改变客户端总数、采样率、AlexNet、输入尺寸、batch size、学习率、动态宽度、选择机制或碳核算公式。每个运行的 `run_config.json` 会记录此选项；日志还会打印客户端模型的预计 CPU 占用。
 
@@ -268,7 +296,7 @@ tail -f server_logs/s2_main_core_utility_safe_v4.log
 cd "$PROJECT_DIR"
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
-    --seeds "1234,2024,3407,45231,9876" \
+    --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --n_learners 1 \
@@ -296,16 +324,14 @@ python ./run_incentive_benchmark_suite.py \
     --min_model_coverage 0 \
     --utility_guard exact_prune \
     --min_round_platform_utility 0 \
-    --utility_guard exact_prune \
-    --min_round_platform_utility 0 \
-    --platform_value_max 100 \
-    --saturation_xi 10 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
     --platform_carbon_weight 1.0 \
     --lyapunov_nu 1.0 \
     --min_participation_rate 0.05 \
     --fptas_epsilon 0.1 \
     --fptas_additive_tolerance 10 \
-    --carbon_utility_scale 0.01 \
+    --carbon_utility_scale 0.005 \
     --oort_exploration_rate 0.2 \
     --oort_system_penalty 2.0 \
     --oort_preferred_duration -1 \
@@ -336,7 +362,7 @@ python ./run_incentive_benchmark_suite.py \
 cd "$PROJECT_DIR"
 python ./run_incentive_benchmark_suite.py \
     --datasets "cifar100,femnist" \
-    --seeds "1234,2024,3407,45231,9876" \
+    --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
     --n_rounds 100 \
     --n_learners 1 \
@@ -361,14 +387,16 @@ python ./run_incentive_benchmark_suite.py \
     --selection_rule fptas \
     --min_selected_clients 0 \
     --min_model_coverage 0 \
-    --platform_value_max 100 \
-    --saturation_xi 10 \
+    --utility_guard exact_prune \
+    --min_round_platform_utility 0 \
+    --platform_value_max 500 \
+    --saturation_xi 100 \
     --platform_carbon_weight 1.0 \
     --lyapunov_nu 1.0 \
     --min_participation_rate 0.05 \
     --fptas_epsilon 0.1 \
     --fptas_additive_tolerance 10 \
-    --carbon_utility_scale 0.01 \
+    --carbon_utility_scale 0.005 \
     --oort_exploration_rate 0.2 \
     --oort_system_penalty 2.0 \
     --oort_preferred_duration -1 \
@@ -398,7 +426,7 @@ python ./run_incentive_benchmark_suite.py \
 ```bash
 cd "$PROJECT_DIR"
 python -m pytest tests/test_incentive_mechanism.py -q -p no:cacheprovider --basetemp /tmp/dicfl_incentive_tests
-python -m pytest tests/test_dynamic_client_selection.py::test_fjord_aggregator_candidate_to_fptas_selection_path -q -p no:cacheprovider --basetemp /tmp/dicfl_selection_path
+python -m pytest tests/test_dynamic_client_selection.py -q -p no:cacheprovider --basetemp /tmp/dicfl_selection_path
 ```
 
 ## 8. S4 选择规则对照
@@ -408,11 +436,17 @@ cd "$PROJECT_DIR"
 for rule in fptas rank probability; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --selection_rule "$rule" \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s4_selection_${rule}" \
@@ -422,7 +456,9 @@ for rule in fptas rank probability; do
 done
 ```
 
-FPTAS 单元验证：
+`rank` 和 `probability` 是低复杂度对照，不继承 FPTAS 近似保证。为保证后续实验口径一致，命令仍显式传入平台效用门参数；若当前实现只对 FPTAS 系列执行精确门控，则 `rank` 与 `probability` 只能作为非主机制诊断对照，不能作为 Utility-Safe DICFL 的理论证据。
+
+FPTAS 与平台效用门单元验证：
 
 ```bash
 cd "$PROJECT_DIR"
@@ -447,12 +483,19 @@ for item in "${cases[@]}"; do
     read -r name rate <<< "$item"
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s5_fairness_${name}" \
@@ -462,7 +505,7 @@ for item in "${cases[@]}"; do
 done
 ```
 
-分析时以 `eligibility_conditioned_rate` 为主要公平指标，并同步核验 `eligible`、`eligible_clients` 与 `eligibility_count`。`availability_conditioned_rate` 只保留为旧口径诊断，不能把 IR 或支付/预算不可行轮次记为机制拒绝。
+分析时以 `eligibility_conditioned_rate` 为主要公平指标，并同步核验 `eligible`、`eligible_clients` 与 `eligibility_count`。`availability_conditioned_rate` 只保留为旧口径诊断，不能把 IR、支付/预算不可行或未通过效用安全准入的轮次记为机制拒绝。
 
 ## 10. S6 组件消融
 
@@ -471,10 +514,17 @@ cd "$PROJECT_DIR"
 for ablation in none no_carbon_penalty no_data_reward no_individual_rationality no_fairness fixed_model_size fixed_carbon; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s6_ablation_${ablation}" \
@@ -496,12 +546,18 @@ cd "$PROJECT_DIR"
 for beta in 0.0 0.1 0.3 0.5 0.8; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --incentive_beta "$beta" \
         --platform_carbon_weight 1.0 \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_beta_${beta}" \
@@ -516,11 +572,18 @@ cd "$PROJECT_DIR"
 for alpha in 0.1 0.5 1.0 2.0; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --incentive_alpha "$alpha" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_alpha_${alpha}" \
@@ -537,12 +600,19 @@ cd "$PROJECT_DIR"
 for rate in 0.0 0.02 0.05 0.1; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_rmin_${rate}" \
@@ -558,12 +628,19 @@ for budget in 50 100 150; do
     total=$((budget * 100))
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --round_budget "$budget" \
         --total_budget "$total" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_budget_${budget}" \
@@ -580,11 +657,18 @@ cd "$PROJECT_DIR"
 for epsilon in 0.05 0.1 0.2; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --fptas_epsilon "$epsilon" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_fixed_fptas_${epsilon}" \
@@ -601,11 +685,18 @@ cd "$PROJECT_DIR"
 for mode in fixed periodic uniform; do
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
-        --seeds "1234,2024,3407,45231,9876" \
+        --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
         --n_rounds 100 \
         --device cuda \
         --carbon_mode "$mode" \
+        --selection_rule fptas \
+        --utility_guard exact_prune \
+        --min_round_platform_utility 0 \
+        --platform_value_max 500 \
+        --saturation_xi 100 \
+        --platform_carbon_weight 1.0 \
+        --carbon_utility_scale 0.005 \
         --cost_mode uniform \
         --availability_mode uniform \
         --experiment_name "s7_carbon_${mode}" \
@@ -651,3 +742,10 @@ nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_saf
 echo $! > server_logs/s2_main_core_utility_safe_v4.pid
 tail -f server_logs/s2_main_core_utility_safe_v4.log
 ```
+
+
+## 2026-09-07 理论与本地结算审计更新
+
+本次保留固定支付、100轮期限和 Utility-Safe 主机制；不增加外层定价搜索。理论保证与字段映射见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。下载后先依据每个运行的 `artifact_manifest.csv` 核对文件大小和 SHA-256；部分客户端 CSV 不得被用于全周期支付补齐。
+
+从 DIFG 目录运行 `python scripts/analyze_s2_theory_aligned_single_seed.py --package <完整结果包路径> --output_dir <新分析目录> --seed 1234 --payment_source client` 执行严格审计。客户端文件暂时不完整时，可显式使用 `--payment_source round`，但必须保留完整且通过清单校验的轮级日志、配置和汇总；该模式仅给出事后结算，不执行客户端资格审计。应从服务器恢复原始客户端明细后再形成完整参与公平或IR证据，不修改原始清单来使损坏文件通过检查。

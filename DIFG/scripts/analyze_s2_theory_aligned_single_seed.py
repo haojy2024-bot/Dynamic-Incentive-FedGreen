@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -17,6 +18,9 @@ import matplotlib as mpl
 from matplotlib.ticker import FuncFormatter
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from utility_accounting import build_settled_rounds, verify_run_artifacts, validate_round_history
 
 
 DISPLAY_NAMES = {"Fair-Incentive-FedGreen": "DICFL"}
@@ -50,7 +54,7 @@ mpl.rcParams.update({
 })
 
 
-def _read_runs(package: Path):
+def _read_runs(package: Path, *, payment_source="client", dataset=None, seed=None):
     summaries = []
     global_frames = []
     client_frames = []
@@ -58,9 +62,19 @@ def _read_runs(package: Path):
     fingerprints = []
     for summary_path in package.rglob("summary.csv"):
         run_dir = summary_path.parent
+        config_path = run_dir / "run_config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        run = config["run"]
+        if dataset is not None and str(run["dataset"]) != str(dataset):
+            continue
+        if seed is not None and int(run["seed"]) != seed:
+            continue
+        verify_run_artifacts(run_dir, include_clients=payment_source == "client")
         summary = pd.read_csv(summary_path)
         global_df = pd.read_csv(run_dir / "global_rounds.csv")
-        client_df = pd.read_csv(run_dir / "client_rounds.csv")
+        client_df = (pd.read_csv(run_dir / "client_rounds.csv")
+                     if payment_source == "client" else pd.DataFrame(columns=["dataset", "seed", "method", "selected", "available", "run_id", "round"]))
+        validate_round_history(global_df, config, summary)
         config = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
         dataset_manifest = json.loads(
             (run_dir / "data_artifacts" / "dataset_manifest.json").read_text(encoding="utf-8")
@@ -72,6 +86,7 @@ def _read_runs(package: Path):
         fingerprints.append(
             {
                 "dataset": str(summary["dataset"].iloc[0]),
+                "seed": int(summary["seed"].iloc[0]),
                 "fingerprint": dataset_manifest["partition_fingerprint_sha256"],
             }
         )
@@ -174,12 +189,6 @@ def build_pairwise_descriptive(method_summary: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _config_arg(run_id: str, key: str, default: float | bool = 0.0):
-    config = RUN_CONFIG_BY_ID.get(str(run_id), {})
-    args = config.get("arguments", {})
-    return args.get(key, default)
-
-
 def _config_run_id(config: dict) -> str | None:
     run_id = config.get("run_id")
     if run_id is not None:
@@ -190,75 +199,12 @@ def _config_run_id(config: dict) -> str | None:
 
 
 def build_payment_aligned_utility_rounds(
-    global_df: pd.DataFrame, client_df: pd.DataFrame
+    global_df: pd.DataFrame, client_df: pd.DataFrame | None = None,
+    *, payment_source: str = "client",
 ) -> pd.DataFrame:
-    """Recompute platform utility with the DICFL transfer rule for every method.
-
-    Native baselines log zero payment because they are not incentive mechanisms.
-    For a like-for-like platform-utility comparison, selected clients in every
-    method are assigned the same raw transfer used by DICFL:
-    T_i = payment_base + alpha*d_i*p_i - beta*candidate_carbon_cost.
-    """
-    selected = client_df[client_df["selected"] == 1].copy()
-    numeric_cols = ["d_i", "p_i", "candidate_carbon_cost", "payment", "round"]
-    for col in numeric_cols:
-        if col in selected.columns:
-            selected[col] = pd.to_numeric(selected[col], errors="coerce")
-    required = selected[["d_i", "p_i", "candidate_carbon_cost"]].notna().all(axis=1)
-    if not required.all():
-        bad = selected.loc[~required, ["run_id", "round", "client_id", "method"]].head(10)
-        raise RuntimeError(f"Selected rows have missing payment inputs:\n{bad}")
-
-    selected["payment_base_aligned"] = selected["run_id"].map(
-        lambda run_id: float(_config_arg(str(run_id), "payment_base", 0.0))
-    )
-    selected["alpha_aligned"] = selected["run_id"].map(
-        lambda run_id: float(_config_arg(str(run_id), "incentive_alpha", 1.0))
-    )
-    selected["beta_aligned"] = selected["run_id"].map(
-        lambda run_id: float(_config_arg(str(run_id), "incentive_beta", 0.0))
-    )
-    selected["no_data_reward_aligned"] = selected["run_id"].map(
-        lambda run_id: bool(_config_arg(str(run_id), "no_data_reward", False))
-    )
-    selected["no_carbon_penalty_aligned"] = selected["run_id"].map(
-        lambda run_id: bool(_config_arg(str(run_id), "no_carbon_penalty", False))
-    )
-    data_reward = selected["alpha_aligned"] * selected["d_i"] * selected["p_i"]
-    carbon_penalty = selected["beta_aligned"] * selected["candidate_carbon_cost"]
-    data_reward = data_reward.where(~selected["no_data_reward_aligned"], 0.0)
-    carbon_penalty = carbon_penalty.where(~selected["no_carbon_penalty_aligned"], 0.0)
-    selected["aligned_payment"] = (
-        selected["payment_base_aligned"] + data_reward - carbon_penalty
-    )
-
-    aligned_payment = (
-        selected.groupby(["run_id", "round"], as_index=False)["aligned_payment"]
-        .sum()
-        .rename(columns={"aligned_payment": "round_payment_aligned"})
-    )
-
-    result = global_df.copy()
-    for col in [
-        "round",
-        "model_benefit",
-        "carbon_cost",
-        "total_carbon",
-        "platform_carbon_weight",
-        "round_payment",
-        "platform_utility",
-        "accuracy",
-    ]:
-        if col in result.columns:
-            result[col] = pd.to_numeric(result[col], errors="coerce")
-    result = result.merge(aligned_payment, on=["run_id", "round"], how="left")
-    result["round_payment_aligned"] = result["round_payment_aligned"].fillna(0.0)
-    if "carbon_cost" not in result.columns:
-        result["carbon_cost"] = result["total_carbon"] * result["carbon_utility_scale"]
-    result["platform_utility_aligned"] = (
-        result["model_benefit"]
-        - result["platform_carbon_weight"] * result["carbon_cost"]
-        - result["round_payment_aligned"]
+    """Fixed-rule ex-post settlement; never impute missing client payments."""
+    result = build_settled_rounds(
+        global_df, RUN_CONFIG_BY_ID, clients=client_df, source=payment_source,
     )
     result["display_method"] = _method_name(result["method"])
     result = result.sort_values(["dataset", "seed", "display_method", "round"])
@@ -364,7 +310,11 @@ def build_quality_report(
     configs: list[dict],
     fingerprints: list[str],
 ) -> pd.DataFrame:
-    expected = len(manifest["datasets"]) * len(manifest["seeds"]) * len(manifest["mechanisms"])
+    expected = (
+        summary["dataset"].astype(str).nunique()
+        * pd.to_numeric(summary["seed"], errors="coerce").nunique()
+        * summary["method"].astype(str).nunique()
+    )
     selected = client_df[client_df["selected"] == 1]
     fingerprint_df = pd.DataFrame(fingerprints)
     per_dataset_fingerprints = (
@@ -455,6 +405,7 @@ def make_figures(
             "accuracy",
             "model_benefit",
             "carbon_cost",
+            "total_carbon",
             "round_payment",
             "round_payment_aligned",
             "platform_utility",
@@ -498,7 +449,7 @@ def make_figures(
         for label, ax in zip(("a", "b"), axes):
             ax.axhline(0, color="#666666", linewidth=0.7, alpha=0.65, zorder=0)
             ax.grid(axis="y", color="#D9D9D9", linewidth=0.5, alpha=0.7)
-            ax.set_xlim(1, 100)
+            ax.set_xlim(float(global_df["round"].min()), float(global_df["round"].max()))
             ax.set_xlabel("Communication round")
             ax.text(-0.12, 1.03, label, transform=ax.transAxes, fontweight="bold", fontsize=8)
         axes[0].set_ylabel("Cumulative platform utility\n(payment-aligned)")
@@ -538,7 +489,7 @@ def make_figures(
         "figure": "platform_utility_over_rounds_payment_aligned",
         "core_conclusion": (
             "The five methods are compared under one platform-utility accounting "
-            "rule that charges every selected client the DICFL transfer."
+            "ex-post rule; native baseline behavior is not re-simulated."
         ),
         "metric": "platform_utility_aligned",
         "metric_definition": (
@@ -560,7 +511,7 @@ def make_figures(
         "Payment-aligned platform utility over communication rounds. (a) Cumulative platform utility, "
         "computed as the cumulative sum of round-level model benefit minus weighted "
         "carbon cost and client payments. For all five methods, payments are recomputed "
-        "using the DICFL transfer rule for selected clients. (b) Five-round moving average "
+        "using the fixed DICFL raw transfer rule as ex-post settlement, not a behavioral replay. (b) Five-round moving average "
         "of round-level platform utility. Each exported file shows one dataset-seed run for "
         "each method; no uncertainty band is shown because only one seed per dataset is available."
     )
@@ -599,7 +550,7 @@ def make_figures(
                 )
             ax.axhline(0, color="#666666", linewidth=0.7, alpha=0.65, zorder=0)
             ax.grid(axis="y", color="#D9D9D9", linewidth=0.5, alpha=0.7)
-            ax.set_xlim(1, 100)
+            ax.set_xlim(float(global_df["round"].min()), float(global_df["round"].max()))
             ax.set_xlabel("Communication round")
             ax.set_ylabel(y_label)
             ax.legend(
@@ -622,12 +573,35 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
     parser.add_argument("--output_dir", required=True)
+    parser.add_argument("--dataset", default=None)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--payment_source", choices=["client", "round"], default="client",
+                        help="client: strict full audit; round: explicit utility reconstruction from verified global logs, without client diagnostics")
     args = parser.parse_args()
     package = Path(args.package).resolve()
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
-    summary, global_df, client_df, configs, fingerprints = _read_runs(package)
+    summary, global_df, client_df, configs, fingerprints = _read_runs(
+        package, payment_source=args.payment_source, dataset=args.dataset, seed=args.seed)
+    if args.dataset is not None:
+        summary = summary[summary["dataset"].astype(str) == str(args.dataset)].copy()
+        global_df = global_df[global_df["dataset"].astype(str) == str(args.dataset)].copy()
+        client_df = client_df[client_df["dataset"].astype(str) == str(args.dataset)].copy()
+        fingerprints = [
+            item for item in fingerprints
+            if str(item.get("dataset")) == str(args.dataset)
+        ]
+    if args.seed is not None:
+        summary = summary[pd.to_numeric(summary["seed"], errors="coerce") == args.seed].copy()
+        global_df = global_df[pd.to_numeric(global_df["seed"], errors="coerce") == args.seed].copy()
+        client_df = client_df[pd.to_numeric(client_df["seed"], errors="coerce") == args.seed].copy()
+        fingerprints = [
+            item for item in fingerprints
+            if int(item.get("seed")) == args.seed
+        ]
+    if summary.empty:
+        raise RuntimeError("No runs remain after applying --dataset/--seed filters")
     global RUN_CONFIG_BY_ID
     RUN_CONFIG_BY_ID = {
         run_id: config
@@ -636,30 +610,45 @@ def main():
         if run_id is not None
     }
     method_summary = build_method_summary(summary, global_df)
-    aligned_rounds = build_payment_aligned_utility_rounds(global_df, client_df)
+    aligned_rounds = build_payment_aligned_utility_rounds(global_df, client_df, payment_source=args.payment_source)
     aligned_summary = build_aligned_utility_summary(aligned_rounds)
     pairwise = build_pairwise_descriptive(method_summary)
-    diagnostics = build_dicfl_diagnostics(global_df, client_df)
+    diagnostics = (build_dicfl_diagnostics(global_df, client_df) if args.payment_source == "client"
+                   else pd.DataFrame([{"metric": "client_audit", "value": "not_performed_round_reconstruction"}]))
     quality = build_quality_report(package, manifest, summary, global_df, client_df, configs, fingerprints)
+    if args.payment_source == "round":
+        mask = quality["check"].eq("selected_clients_online")
+        quality["passed"] = quality["passed"].astype("boolean")
+        quality.loc[mask, ["passed", "severity", "evidence"]] = [None, "not_evaluated", "Client records not loaded in round reconstruction mode"]
     method_summary.to_csv(output_dir / "method_summary.csv", index=False)
     aligned_summary.to_csv(output_dir / "payment_aligned_utility_summary.csv", index=False)
     pairwise.to_csv(output_dir / "dicfl_pairwise_descriptive.csv", index=False)
     diagnostics.to_csv(output_dir / "dicfl_diagnostics.csv", index=False)
     quality.to_csv(output_dir / "data_quality_report.csv", index=False)
     make_figures(method_summary, global_df, aligned_rounds, output_dir)
+    observed_datasets = sorted(summary["dataset"].astype(str).unique().tolist())
+    observed_seeds = sorted(pd.to_numeric(summary["seed"], errors="coerce").dropna().astype(int).unique().tolist())
+    observed_mechanisms = sorted(summary["method"].astype(str).unique().tolist())
+    planned_runs = len(observed_datasets) * len(observed_seeds) * len(observed_mechanisms)
     metadata = {
         "source_package": str(package),
+        "payment_source": args.payment_source,
+        "client_audit_performed": args.payment_source == "client",
+        "settlement_scope": "Ex-post fixed raw transfer on native trajectories; not a replay of baseline incentive-compatible behavior",
         "declared_datasets": manifest["datasets"],
         "declared_seeds": manifest["seeds"],
         "declared_mechanisms": manifest["mechanisms"],
+        "analysis_datasets": observed_datasets,
+        "analysis_seeds": observed_seeds,
+        "analysis_mechanisms": observed_mechanisms,
         "observed_runs": len(summary),
-        "planned_s2_runs": 50,
+        "planned_s2_runs": planned_runs,
         "schema_versions": sorted(summary["schema_version"].astype(str).unique()),
         "evaluation_protocols": sorted(summary["evaluation_protocol"].unique()),
         "git_revisions": sorted({c["git"]["revision"] for c in configs}),
         "git_dirty": any(c["git"]["is_dirty"] for c in configs),
         "inference_allowed": False,
-        "inference_blocker": "Only one dataset and one formal seed are present.",
+        "inference_blocker": "Only one formal seed is present for each analysed dataset.",
     }
     (output_dir / "analysis_metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
