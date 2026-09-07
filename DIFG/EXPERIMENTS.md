@@ -1,5 +1,8 @@
 # DICFL 实验手册
 
+> 当前执行协议：正式训练仅seed 1234，固定80个调度轮次（包含空轮）。S2核心为2数据集×1种子×5方法，共10次运行。每轮预算100、总预算8000、平均预算100；收益参数500/100、碳尺度0.005、纯FPTAS与exact_prune保持一致。2轮冒烟和25轮预检查仅为可选诊断，不由主脚本自动启动。历史100轮结果不改写为80轮结果，需运行新协议后再更新论文数值。数据生成命令中的12345是既有划分种子，保留以避免改变数据分区；训练随机种子只有1234。当前不进行跨种子显著性推断，不要求另跑100轮稳健性实验。
+
+
 本手册用于将论文当前版本中的系统模型、动态绿色支付、客户端最优训练强度响应、动态客户端选择以及长期预算与参与公平机制，转化为可复现、可检验的实验流程。理论与符号以当前文稿 [理论代码对齐修订版](../写作/DICFL_理论代码对齐修订版_20260906.docx) 为准；所有正式实验均从 `DIFG` 目录启动：
 
 若实验在 AutoDL 或其他 Linux 远程服务器上运行，直接使用 [EXPERIMENTS_AUTODL.md](EXPERIMENTS_AUTODL.md) 中的 Bash 命令；本手册中的 PowerShell 命令仅作为 Windows 本地参考。
@@ -35,22 +38,22 @@ Set-Location C:\Users\Hao\Documents\Codex\Dynamic-Incentive-FedGreen\DIFG
 
 ## 3. 正式实验的共同协议
 
-以下设置是当前论文机制与代码相匹配的起始协议。预实验若显示某个数据集在 100 轮内未接近收敛，可按数据集调整轮数或学习率，但调整必须仅依据独立预实验，并在正式运行前冻结。同一数据集的所有比较机制必须使用完全相同的训练参数。
+根据当前算力约束，所有正式训练实验固定使用seed 1234和80个调度轮次，包含空轮。同一数据集的所有方法使用相同期限和训练参数。80轮是预先确定的资源约束，不等于已证明收敛；未达到精度目标时如实报告，不自动延长训练。
 
 | 类别 | 正式设置 |
 | --- | --- |
 | 核心数据集 | `emnist,cifar10` |
 | 扩展数据集 | `cifar100,femnist` |
 | 正式随机种子 | `1234` |
-| 独立预实验种子 | `1234`；若后续恢复多种子，预实验包仍不得并入正式统计 |
-| 通信轮数 | 初始为 `100`，按数据集预实验冻结 |
+| 诊断种子 | `1234`；与正式运行不独立，不并入正式统计 |
+| 调度轮数 | 固定 `80`，包含效用空轮 |
 | 本地训练 | `local_steps=1`，`bz=64` |
 | 优化器 | `sgd`，初始学习率 `0.05`，`multi_step` 调度，`lr_schedule_clock=global_round` |
 | 客户端采样率 | `0.1` |
 | 训练强度区间 | `p_min=0.2`，`p_max=1.0` |
 | 支付参数 | `t_0=0`，`alpha=1.0`，`beta=0.5`；主协议 `F_i=H_i=0` |
 | 平台参数 | `V_max=500`，`xi=100`，`mu=1.0`，`nu=1.0`，`carbon_utility_scale=0.005` |
-| 预算 | 单轮硬预算 `100`，总预算 `10000`，平均预算节奏 `b=100` |
+| 预算 | 单轮硬预算 `100`，总预算 `8000`，平均预算节奏 `b=100` |
 | 公平目标 | IR 与支付/预算可行的资格条件下最低选择率 `0.05` |
 | 主选择算法 | 自适应 FPTAS，`bar_epsilon_a=0.1`，`c_app=10`，并启用 `utility_guard=exact_prune` 与 `min_round_platform_utility=0` |
 | 动态环境 | `carbon_mode=periodic`，成本和可用性异构 |
@@ -198,7 +201,7 @@ python .\run_incentive_benchmark_suite.py `
     --datasets "emnist,cifar10" `
     --seeds 1234 `
     --mechanisms "FedAvg-Random,FedGreen" `
-    --n_rounds 100 `
+    --n_rounds 80 `
     --n_learners 1 `
     --bz 64 `
     --lr 0.05 `
@@ -213,7 +216,7 @@ python .\run_incentive_benchmark_suite.py `
     --experiment_name s1_convergence_seed1234
 ```
 
-使用 `accuracy_by_mechanism.png` 和逐轮损失判断 100 轮是否足够。若不同数据集需要不同轮数或学习率，应拆成独立实验包。参数冻结后，预实验包仍不得与 seed 1234 正式包混合分析。
+使用准确率与逐轮损失描述80轮末的训练状态；不把单种子曲线平台期解释为充分收敛。诊断与正式包分开保存，不将同种子重复作为独立样本。
 
 目标准确率也应在该阶段预先确定。每个数据集单独确定一个可达到且具有区分度的阈值，并在正式运行前记录。批量入口的 `--target_accuracy` 对整个包只接受一个数值，因此不同数据集的目标不同，必须拆分为按数据集运行的实验包。
 
@@ -239,7 +242,7 @@ python .\run_incentive_benchmark_suite.py `
 
 Oort 和 CAFE 作为选择策略接入当前统一实验管线，而不是复制原论文报告值。五种正式比较方法共享数据划分、候选客户端可用状态、每轮容量、训练轮数、本地优化器、模型骨干、物理碳核算边界和结果模式。Oort 不使用支付和公平队列，依据历史训练损失、预计执行时长、时效不确定性与探索比例选择客户端；CAFE 不使用客户端支付，采用客户端标签分布签名近似原方法的探测梯度代表性，并在容量约束下贪心求解代表性效用与碳赤字队列之间的权衡。因此，二者分别在结果元数据中标记为 `oort_adapted_common_client_environment` 和 `cafe_adapted_cardinality_greedy`。论文表格应写为“Oort (adapted)”和“CAFE (adapted)”，不得声称完整复现原系统。`Fair-Incentive-FedGreen` 在结果汇总阶段应重命名为 `DICFL`，但原始 CSV 中保留代码机制名以保证可复现追溯。
 
-正式主实验开始前，先运行以下门禁命令；只有输出 `baseline gate: ready` 且退出码为零时，才可执行第7.2节命令：
+正式主实验开始前，先运行以下轻量基线检查；只有输出 `baseline gate: ready` 且退出码为零时，才可执行第7.2节命令：
 
 ```powershell
 python -c "from incentive import INCENTIVE_MECHANISMS; required={'FedAvg-Random','Oort','FedGreen','CAFE','Fair-Incentive-FedGreen'}; missing=sorted(required-INCENTIVE_MECHANISMS); print('baseline gate: ready' if not missing else 'baseline gate: missing ' + ','.join(missing)); raise SystemExit(1 if missing else 0)"
@@ -251,7 +254,7 @@ Oort 和 CAFE 还必须分别完成单元测试，验证其选择结果只包含
 
 通过第7.1节门禁后，以下命令产生 `2 datasets x 1 seed x 5 methods = 10` 个运行，其中四个为外部基线，一个为本文方法 DICFL：
 
-当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_utility_safe_v4.sh` 先运行测试与 25 轮门禁，再生成仅 DICFL 的 2 个模式 2.5 正式运行；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 是五方法同版本主实验入口，当前版本已移除脚本内置门禁，执行后直接启动正式主实验。两者均采用 Utility-Safe FPTAS；前者适合先验证 DICFL，后者用于投稿主比较。若需要门禁，应在运行主实验前手动执行测试和 `scripts/validate_dicfl_theory_aligned_gate.py`。
+当前执行入口分为两类：`scripts/autodl_s2_main_core_dicfl_utility_safe_v4.sh` 复用主脚本参数，直接生成仅 DICFL 的 2 个80轮模式 2.5运行，不自动附加预实验；该包不能与旧四基线拼成同版本主表。`scripts/autodl_s2_main_core.sh` 是五方法同版本主实验入口，当前版本已移除脚本内置门禁，执行后直接启动正式主实验。两者均采用 Utility-Safe FPTAS；前者适合先验证 DICFL，后者用于投稿主比较。若需要门禁，应在运行主实验前手动执行测试和 `scripts/validate_dicfl_theory_aligned_gate.py`。
 
 AutoDL/Linux 上的 S2 五方法主实验最简运行指令为：
 
@@ -266,7 +269,7 @@ python .\run_incentive_benchmark_suite.py `
     --datasets "emnist,cifar10" `
     --seeds "1234" `
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" `
-    --n_rounds 100 `
+    --n_rounds 80 `
     --n_learners 1 `
     --bz 64 `
     --lr 0.05 `
@@ -282,7 +285,7 @@ python .\run_incentive_benchmark_suite.py `
     --fixed_participation_cost 0 `
     --privacy_opportunity_cost 0 `
     --round_budget 100 `
-    --total_budget 10000 `
+    --total_budget 8000 `
     --carbon_mode periodic `
     --cost_mode uniform `
     --availability_mode uniform `
@@ -310,7 +313,7 @@ python .\run_incentive_benchmark_suite.py `
     --cafe_initial_queue 0.1 `
     --max_clients 200 `
     --results_root experiment_results `
-    --experiment_name s2_main_core_utility_safe_v4 `
+    --experiment_name s2_main_core_utility_safe_v4_seed1234_r80 `
     --skip_analysis `
     -- `
     --local_steps 1 `
@@ -325,7 +328,7 @@ python .\run_incentive_benchmark_suite.py `
 
 ### 7.3 扩展数据集
 
-在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_utility_safe_v4`。扩展实验继续使用 seed 1234、四个外部基线和一个本文方法，共 10 个运行。若预实验已经证明某个扩展数据集需要不同训练轮数或学习率，应分别建包，不得为了形式统一使用明显未收敛的设置。
+在核心数据集协议冻结后，将 `--datasets` 改为 `"cifar100,femnist"`，将实验名改为 `s2_main_extended_utility_safe_v4_seed1234_r80`。扩展实验继续使用 seed 1234、四个外部基线和一个本文方法，共 10 个运行。扩展实验属于可选计算任务，当前同样固定80轮；若训练不足，应报告局限，不自动增加轮数。
 
 ## 8. S3：客户端响应、支付与个体理性
 
@@ -399,7 +402,7 @@ foreach ($rule in $rules) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --selection_rule $rule `
         --utility_guard exact_prune `
@@ -443,7 +446,7 @@ foreach ($case in $cases) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --incentive_gamma 0.0 `
         --min_participation_rate $case.Rate `
@@ -466,7 +469,7 @@ foreach ($case in $cases) {
 
 ### 10.2 长期队列实验
 
-长期队列性质的经验核验应使用明显长于主实验的机制轨迹。建议先在不执行神经网络训练的机制级模拟器中运行 `10000` 轮，再在 EMNIST 上运行至少 `300` 轮端到端检查。机制级模拟器应复用真实的候选生成、IR、预算、FPTAS 和队列更新函数。
+本轮算力方案仅运行80轮，长期队列验证暂缓。以下长时域讨论仅说明理论上仍缺少的证据，不属于本次执行清单，也不会由当前脚本启动。80轮队列轨迹只作描述性诊断。
 
 对 \(\nu\in\{0.1,1,10\}\)、\(r^{\min}\in\{0.02,0.05,0.1\}\) 和平均预算节奏 \(b\in\{50,75,100\}\) 进行分组实验。每组报告：
 
@@ -476,7 +479,7 @@ foreach ($case in $cases) {
 4. 预算队列和参与队列的时间平均值、最大值和末值。
 5. 精度、碳排放和公平性随 \(\nu\) 的权衡。
 
-对于长度为 \(L\) 的长期轨迹，必须同步设置 `total_budget >= L * average_budget`，并保证 `round_budget >= average_budget`。例如，`L=10000` 且 `b=75` 时，总预算至少设为 `750000`。若仍沿用 100 轮主实验的总预算 `10000`，后期预算耗尽将破坏长期队列性质所分析的固定预算节奏条件。
+对于长度为 \(L\) 的长期轨迹，必须同步设置 `total_budget >= L * average_budget`，并保证 `round_budget >= average_budget`。例如，`L=10000` 且 `b=75` 时，总预算至少设为 `750000`。若仍沿用 80 轮主实验的总预算 `8000`，后期预算耗尽将破坏长期队列性质所分析的固定预算节奏条件。
 
 在运行前必须验证经验可行性条件。至少检查 \(\sum_i r_i^{\min}\bar q_i\leq M\)，其中 \(\bar q_i\) 是客户端成为资格候选的经验频率；并确认 IR 与支付/预算过滤后仍存在带严格余量的可行参与策略。若该条件不成立，队列增长是设置不可行的信号，不能归因于算法失败，也不能用于支持长期队列性质。
 
@@ -501,7 +504,7 @@ foreach ($ablation in $ablations) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --cost_mode uniform `
         --availability_mode uniform `
@@ -545,7 +548,7 @@ foreach ($beta in $betas) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --incentive_beta $beta `
         --platform_carbon_weight 1.0 `
@@ -574,7 +577,7 @@ foreach ($alpha in $alphas) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --incentive_alpha $alpha `
         --selection_rule fptas `
@@ -601,7 +604,7 @@ foreach ($rate in $rates) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --incentive_gamma 0.0 `
         --min_participation_rate $rate `
@@ -625,12 +628,12 @@ foreach ($rate in $rates) {
 ```powershell
 $budgets = @(50, 100, 150)
 foreach ($budget in $budgets) {
-    $total = $budget * 100
+    $total = $budget * 80
     python .\run_incentive_benchmark_suite.py `
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --round_budget $budget `
         --total_budget $total `
@@ -660,7 +663,7 @@ foreach ($epsilon in $epsilons) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --fptas_epsilon $epsilon `
         --selection_rule fptas `
@@ -689,7 +692,7 @@ foreach ($mode in $modes) {
         --datasets "emnist,cifar10" `
         --seeds "1234" `
         --mechanisms "Fair-Incentive-FedGreen" `
-        --n_rounds 100 `
+        --n_rounds 80 `
         --device cuda `
         --carbon_mode $mode `
         --selection_rule fptas `
@@ -755,7 +758,7 @@ Utility-Safe 结果包使用模式版本 2.5，除既有资格状态外，新增
 1. 独立重复单位是“数据集、机制、随机种子”对应的一次完整运行。客户端和通信轮次不是独立重复样本。
 2. 同一数据集内使用相同随机种子的机制进行配对比较。
 3. 当前后续实验固定 seed 1234，因此主文报告单种子结果、机制轨迹与诊断指标，不进行跨种子置信区间或显著性检验。若后续恢复多种子重复，才报告均值、样本标准差、配对均值差和 95% 置信区间，并将效应量和区间估计置于单独的 p 值之前。
-4. 对 DICFL 与多个基线的比较，采用配对符号翻转置换检验或预先指定的配对检验，并对同一指标族使用 Holm 校正。
+4. 当前只报告DICFL与各基线的同种子描述性差异；仅在未来恢复独立多种子重复时，才采用配对推断和多重比较校正。
 5. 曲线阴影必须来自随机种子之间的不确定性，不能用通信轮次内波动代替。
 6. 主文优先呈现核心数据集和预先指定的主要指标；扩展数据集、完整灵敏度和逐组诊断放入补充材料。
 7. 不根据结果方向删除随机种子。运行失败只能依据预先定义的工程原因重跑，并保留失败包和新包的对应记录。
@@ -810,13 +813,13 @@ python .\analyze_incentive_results.py `
 | P0 | 独立、均衡的碳组、成本组、可用率组和通信组分配接口 | 不补齐则难以分离碳强度的独立作用 |
 | P0 | 真实候选状态上的精确线性与精确非线性选择基准 | 不补齐则单轮求解器近似界只有理论和玩具单元测试支持 |
 | P0 | 长时域机制模拟器与严格可行域诊断 | 不补齐则长期队列性质缺少直接经验一致性证据 |
-| P0 | 配对统计、置信区间与多重比较校正脚本 | 不补齐则五随机种子结果不足以形成规范统计报告 |
+| 暂缓 | 跨种子推断统计 | 当前只保留seed 1234，不输出跨种子置信区间或显著性检验 |
 | P0 | Oort 与 CAFE 适配实现的多轮烟雾测试、参数预注册与结果字段验收 | 未完成时不得启动已冻结的四外部基线主表 |
 | P1 | 可选择的只读 Dirichlet 数据版本和数据根目录参数 | 不补齐则无法执行论文计划中的数据异构灵敏度 |
 | P1 | 候选级偏依赖与截断区间分析 | 不补齐时条件最优响应的端到端解释主要依赖结构测试 |
 | P2 | 有来源的真实时空碳强度轨迹 | 不补齐时只能声称模拟碳感知实验，不声称真实电网部署效果 |
 
-完成 P0 项目后再启动最终主表运行，可避免在关键实验基础设施变化后重复 100 次核心与扩展主实验。
+上表列出未来增强证据的任务；当前资源方案优先执行S2的10次80轮运行，不自动启动长时域或扩展实验。
 
 ## 18. 最终运行检查表
 
@@ -825,7 +828,7 @@ python .\analyze_incentive_results.py `
 - [ ] 数据任务非空，数据指纹和划分版本已经冻结。
 - [ ] Oort 与 CAFE 已通过基线门禁、单元测试和五方法矩阵流程检查。
 - [ ] 独立因素场景与相关压力场景已经分开。
-- [ ] 预实验使用独立种子，正式结果使用五个预注册种子。
+- [ ] 所有正式运行均为seed 1234和80轮；同种子预检查不计为独立重复。
 - [ ] 主实验、消融、灵敏度和算法最优性实验分别建包。
 - [ ] FPTAS 的经验最优差距、固定精度与自适应精度均有独立记录。
 - [ ] 不同最低资格条件参与率完成配对比较，且资格分母定义通过验收。
@@ -836,7 +839,7 @@ python .\analyze_incentive_results.py `
 
 ## 17. 2026-09-07 理论与效用核算对齐
 
-本次修订以固定支付参数、条件最优响应、效用安全准入及精确集合检查为主机制。修订稿命题1为条件响应唯一性、命题2为单轮效用安全充分条件；本手册已改用性质名称引用求解器与长期队列，避免沿用旧稿编号。完整对应关系见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。本次不改训练算法、100轮期限或主实验参数。
+本次修订以固定支付参数、条件最优响应、效用安全准入及精确集合检查为主机制。修订稿命题1为条件响应唯一性、命题2为单轮效用安全充分条件；本手册已改用性质名称引用求解器与长期队列，避免沿用旧稿编号。完整对应关系见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。当前执行协议为 seed 1234、80轮，总预算8000；训练机制及其他主参数保持一致。
 
 客户端 CSV 缺失、截断或散列不符时，不允许以零支付补齐后期轮次。以下命令从 DIFG 目录执行。默认严格模式要求原始清单校验与完整客户端审计全部通过：
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen-clean/DIFG}"
+PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 cd "$PROJECT_DIR"
 
 COMMON_ARGS=(
@@ -21,7 +21,7 @@ COMMON_ARGS=(
     --fixed_participation_cost 0.0
     --privacy_opportunity_cost 0.0
     --round_budget 100
-    --total_budget 10000
+    --total_budget 8000
     --carbon_mode periodic
     --cost_mode uniform
     --availability_mode uniform
@@ -57,8 +57,8 @@ EXTRA_ARGS=(
 python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
     --seeds "1234" \
-    --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
-    --n_rounds 100 \
+    --mechanisms "${MECHANISMS:-FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen}" \
+    --n_rounds 80 \
     --oort_exploration_rate 0.2 \
     --oort_system_penalty 2.0 \
     --oort_preferred_duration -1 \
@@ -69,6 +69,6 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_carbon_budget_ratio 0.7 \
     --cafe_initial_queue 0.1 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_utility_safe_v4 \
+    --experiment_name "${EXPERIMENT_NAME:-s2_main_core_utility_safe_v4_seed1234_r80}" \
     "${COMMON_ARGS[@]}" \
     "${EXTRA_ARGS[@]}"

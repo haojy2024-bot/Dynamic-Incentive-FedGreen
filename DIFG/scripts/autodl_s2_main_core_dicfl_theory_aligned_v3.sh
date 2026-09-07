@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${ALLOW_LEGACY_PROTOCOL:-0}" != "1" ]]; then
+    echo "Historical protocol only. Use scripts/autodl_s2_main_core.sh for seed1234 / 80 rounds." >&2
+    exit 2
+fi
 
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 cd "$PROJECT_DIR"

@@ -198,6 +198,15 @@ def _config_run_id(config: dict) -> str | None:
     return None if run_id is None else str(run_id)
 
 
+def _matches_configured_horizons(global_df, configs):
+    """Accept complete configured histories without assuming a 100-round run."""
+    return bool(configs) and all(
+        global_df.loc[global_df.run_id.astype(str).eq(_config_run_id(config)), "round"].tolist()
+        == list(range(1, int(config["arguments"]["n_rounds"]) + 1))
+        for config in configs
+    )
+
+
 def build_payment_aligned_utility_rounds(
     global_df: pd.DataFrame, client_df: pd.DataFrame | None = None,
     *, payment_source: str = "client",
@@ -324,7 +333,8 @@ def build_quality_report(
     checks = [
         ("manifest_status_completed", manifest.get("status") == "completed", manifest.get("status")),
         ("run_count_matches_manifest", len(summary) == expected, f"observed={len(summary)}, expected={expected}"),
-        ("all_runs_100_rounds", global_df.groupby("run_id").size().eq(100).all(), str(global_df.groupby("run_id").size().to_dict())),
+        ("all_runs_configured_rounds", _matches_configured_horizons(global_df, configs),
+         str({_config_run_id(config): int(config["arguments"]["n_rounds"]) for config in configs})),
         ("schema_2_5_only", set(summary["schema_version"].astype(str)) == {"2.5"}, str(sorted(summary["schema_version"].astype(str).unique()))),
         ("evaluation_protocol_consistent", summary["evaluation_protocol"].nunique() == 1, str(summary["evaluation_protocol"].unique().tolist())),
         (

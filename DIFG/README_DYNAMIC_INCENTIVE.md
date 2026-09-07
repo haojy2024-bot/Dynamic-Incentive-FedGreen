@@ -18,11 +18,13 @@ hyper-parameters:
 
 ```bash
 python run_incentive_benchmark_suite.py \
-    --datasets emnist,cifar10,cifar100,femnist \
-    --seeds 1234,2024,3407,45231,9876 \
-    --n_rounds 100 \
+    --datasets emnist,cifar10 \
+    --seeds 1234 \
+    --n_rounds 80 \
     --device cuda \
-    --experiment_name full_4datasets
+    --offload_client_models \
+    --skip_analysis \
+    --experiment_name s2_main_core_utility_safe_v4_seed1234_r80
 ```
 
 Use `--dry_run` to print the exact commands without launching training. Extra
@@ -56,53 +58,21 @@ python generate_data.py \
 Generation succeeds when `all_data/train/task_*/train.pt` and
 `all_data/train/task_*/test.pt` are present.
 
-Run the main incentive mechanism:
+当前正式协议仅使用seed 1234和80个调度轮次，采用总预算8000、每轮和平均预算100。核心比较包含EMNIST与CIFAR-10上的五种方法，共10次运行。基线与DICFL使用同一期限；空轮计入80轮。历史100轮结果须单独保存。
+
+AutoDL五方法主实验：
 
 ```bash
-python run_experiment.py emnist Incentive-FedGreen \
-    --n_learners 1 \
-    --n_rounds 100 \
-    --bz 64 \
-    --lr 0.05 \
-    --lr_scheduler multi_step \
-    --log_freq 1 \
-    --device cuda \
-    --optimizer sgd \
-    --seed 1234 \
-    --sampling_rate 0.1 \
-    --incentive_alpha 1.0 \
-    --incentive_beta 0.5 \
-    --selection_rule fptas \
-    --platform_value_max 100 \
-    --saturation_xi 10 \
-    --platform_carbon_weight 1.0 \
-    --lyapunov_nu 1.0 \
-    --fptas_epsilon 0.1 \
-    --round_budget 100 \
-    --results_root experiment_results
+bash scripts/autodl_s2_main_core.sh
 ```
 
-Run the fairness-corrected mechanism:
+仅DICFL的两数据集子集（复用完全相同参数，不附加预实验）：
 
 ```bash
-python run_experiment.py emnist Fair-Incentive-FedGreen \
-    --n_learners 1 \
-    --n_rounds 100 \
-    --bz 64 \
-    --lr 0.05 \
-    --device cuda \
-    --optimizer sgd \
-    --seed 1234 \
-    --sampling_rate 0.1 \
-    --incentive_alpha 1.0 \
-    --incentive_beta 0.5 \
-    --incentive_gamma 0.5 \
-    --selection_rule fptas \
-    --min_participation_rate 0.05 \
-    --fptas_epsilon 0.1 \
-    --round_budget 100 \
-    --results_root experiment_results
+bash scripts/autodl_s2_main_core_dicfl_utility_safe_v4.sh
 ```
+
+当前机制为固定支付、纯FPTAS、安全资格筛选和exact_prune，收益参数500/100、碳尺度0.005。旧v2/v3入口默认拒绝启动，仅在明确设置ALLOW_LEGACY_PROTOCOL=1时用于历史复现。单种子结果只作描述性比较。
 
 ## Mechanisms
 

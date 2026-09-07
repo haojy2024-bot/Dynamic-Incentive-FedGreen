@@ -1,7 +1,7 @@
 """Run all Dynamic Incentive-FedGreen baselines with matched settings.
 
 Example:
-    python run_incentive_benchmark_suite.py --datasets emnist,cifar10,cifar100,femnist --seeds 1234,2024 --n_rounds 100 --device cuda
+    python run_incentive_benchmark_suite.py --datasets emnist,cifar10,cifar100,femnist --seeds 1234 --n_rounds 80 --device cuda
 
 Arguments after ``--`` are forwarded to every ``run_experiment.py`` call.
 """
@@ -21,7 +21,6 @@ DEFAULT_MECHANISMS = [
     "Oort",
     "FedGreen",
     "CAFE",
-    "Incentive-FedGreen",
     "Fair-Incentive-FedGreen",
 ]
 
@@ -302,15 +301,15 @@ def run_suite(args, extra_args):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--datasets", default="emnist,cifar10,cifar100,femnist")
-    parser.add_argument("--seeds", default="1234,2024,3407,45231,9876")
+    parser.add_argument("--datasets", default="emnist,cifar10")
+    parser.add_argument("--seeds", default="1234")
     parser.add_argument("--mechanisms", default=",".join(DEFAULT_MECHANISMS))
-    parser.add_argument("--n_rounds", type=int, default=100)
+    parser.add_argument("--n_rounds", type=int, default=80)
     parser.add_argument("--n_learners", type=int, default=1)
     parser.add_argument("--bz", type=int, default=64)
     parser.add_argument("--lr", type=float, default=0.05)
     parser.add_argument("--lr_scheduler", default="multi_step")
-    parser.add_argument("--lr_schedule_clock", choices=("global_round", "local_update"), default="local_update")
+    parser.add_argument("--lr_schedule_clock", choices=("global_round", "local_update"), default="global_round")
     parser.add_argument("--log_freq", type=int, default=1)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--offload_client_models", action="store_true")
@@ -322,27 +321,27 @@ def parse_args():
     parser.add_argument("--fixed_participation_cost", type=float, default=0.0)
     parser.add_argument("--privacy_opportunity_cost", type=float, default=0.0)
     parser.add_argument("--round_budget", type=float, default=100.0)
-    parser.add_argument("--total_budget", type=float, default=10000.0)
+    parser.add_argument("--total_budget", type=float, default=8000.0)
     parser.add_argument("--carbon_mode", default="periodic")
-    parser.add_argument("--cost_mode", default="grouped")
-    parser.add_argument("--availability_mode", default="grouped")
+    parser.add_argument("--cost_mode", default="uniform")
+    parser.add_argument("--availability_mode", default="uniform")
     parser.add_argument("--selection_rule", default="fptas")
     parser.add_argument("--min_selected_clients", type=int, default=0)
     parser.add_argument("--min_model_coverage", type=float, default=0.0)
     parser.add_argument(
         "--utility_guard",
         choices=("none", "exact_prune", "skip_round"),
-        default="none",
+        default="exact_prune",
     )
     parser.add_argument("--min_round_platform_utility", type=float, default=0.0)
-    parser.add_argument("--platform_value_max", type=float, default=100.0)
-    parser.add_argument("--saturation_xi", type=float, default=10.0)
+    parser.add_argument("--platform_value_max", type=float, default=500.0)
+    parser.add_argument("--saturation_xi", type=float, default=100.0)
     parser.add_argument("--platform_carbon_weight", type=float, default=1.0)
     parser.add_argument("--lyapunov_nu", type=float, default=1.0)
     parser.add_argument("--min_participation_rate", type=float, default=0.05)
     parser.add_argument("--fptas_epsilon", type=float, default=0.1)
     parser.add_argument("--fptas_additive_tolerance", type=float, default=10.0)
-    parser.add_argument("--carbon_utility_scale", type=float, default=0.01)
+    parser.add_argument("--carbon_utility_scale", type=float, default=0.005)
     parser.add_argument("--oort_exploration_rate", type=float, default=0.2)
     parser.add_argument("--oort_system_penalty", type=float, default=2.0)
     parser.add_argument("--oort_preferred_duration", type=float, default=-1.0)
@@ -352,7 +351,7 @@ def parse_args():
     parser.add_argument("--cafe_utility_weight", type=float, default=1.0)
     parser.add_argument("--cafe_carbon_budget_ratio", type=float, default=0.7)
     parser.add_argument("--cafe_initial_queue", type=float, default=0.1)
-    parser.add_argument("--max_clients", type=int, default=200)
+    parser.add_argument("--max_clients", type=int, default=100)
     parser.add_argument("--target_accuracy", type=float, default=0.0)
     parser.add_argument("--results_root", default="experiment_results")
     parser.add_argument("--output_dir", default="experiment_analysis")

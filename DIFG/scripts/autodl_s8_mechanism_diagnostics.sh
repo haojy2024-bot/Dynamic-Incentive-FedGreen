@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Schema 2.4 diagnostics for the paper-aligned fairness queue.  Stable remains
-# a compatibility control and must not be reported as the paper's main method.
+# Schema 2.5 utility-safe participation-queue diagnostics; seed 1234, 80 rounds.
 
 PROJECT_DIR="${PROJECT_DIR:-/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG}"
 RESULTS_ROOT="${RESULTS_ROOT:-experiment_results}"
 LOG_DIR="${LOG_DIR:-server_logs}"
 DATASETS="${DATASETS:-emnist}"
-SEEDS="${SEEDS:-1234}"
+SEEDS="1234"
 
 cd "$PROJECT_DIR"
 mkdir -p "$LOG_DIR"
@@ -35,13 +34,16 @@ COMMON_ARGS=(
     --datasets "$DATASETS"
     --seeds "$SEEDS"
     --mechanisms "Fair-Incentive-FedGreen"
-    --n_rounds 100
+    --n_rounds 80
     --n_learners 1
     --bz 64
     --lr 0.05
     --lr_scheduler multi_step
     --lr_schedule_clock global_round
     --log_freq 1
+    --utility_guard exact_prune
+    --min_round_platform_utility 0
+    --offload_client_models
     --device cuda
     --optimizer sgd
     --sampling_rate 0.1
@@ -51,18 +53,18 @@ COMMON_ARGS=(
     --fixed_participation_cost 0.0
     --privacy_opportunity_cost 0.0
     --round_budget 100
-    --total_budget 10000
+    --total_budget 8000
     --carbon_mode periodic
     --cost_mode uniform
     --availability_mode uniform
-    --platform_value_max 100
-    --saturation_xi 10
+    --platform_value_max 500
+    --saturation_xi 100
     --platform_carbon_weight 1.0
     --lyapunov_nu 1.0
     --fptas_epsilon 0.1
     --fptas_additive_tolerance 10
-    --carbon_utility_scale 0.01
-    --max_clients 200
+    --carbon_utility_scale 0.005
+    --max_clients 100
     --results_root "$RESULTS_ROOT"
     --skip_analysis
 )
@@ -93,31 +95,24 @@ run_experiment() {
 }
 
 run_experiment \
-    s8_diag_queue_off_schema24 \
+    s8_diag_queue_off_schema25_seed1234_r80 \
     --selection_rule fptas \
     --min_selected_clients 0 \
     --min_model_coverage 0 \
     --min_participation_rate 0.0
 
 run_experiment \
-    s8_diag_queue_r005_schema24 \
+    s8_diag_queue_r005_schema25_seed1234_r80 \
     --selection_rule fptas \
     --min_selected_clients 0 \
     --min_model_coverage 0 \
     --min_participation_rate 0.05
 
 run_experiment \
-    s8_diag_queue_r010_schema24 \
+    s8_diag_queue_r010_schema25_seed1234_r80 \
     --selection_rule fptas \
     --min_selected_clients 0 \
     --min_model_coverage 0 \
     --min_participation_rate 0.10
 
-run_experiment \
-    s8_diag_stable_compat_schema24 \
-    --selection_rule fptas_stable \
-    --min_selected_clients 5 \
-    --min_model_coverage 0.6 \
-    --min_participation_rate 0.05
-
-echo "All schema 2.4 S8 mechanism diagnostic experiments completed."
+echo "All schema 2.5 S8 mechanism diagnostic experiments completed."

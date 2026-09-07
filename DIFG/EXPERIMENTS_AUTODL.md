@@ -1,5 +1,8 @@
 # DICFL AutoDL 远程服务器实验指令
 
+> 当前执行协议：正式训练仅seed 1234，固定80个调度轮次（包含空轮）。S2核心为2数据集×1种子×5方法，共10次运行。每轮预算100、总预算8000、平均预算100；收益参数500/100、碳尺度0.005、纯FPTAS与exact_prune保持一致。2轮冒烟和25轮预检查仅为可选诊断，不由主脚本自动启动。历史100轮结果不改写为80轮结果，需运行新协议后再更新论文数值。数据生成命令中的12345是既有划分种子，保留以避免改变数据分区；训练随机种子只有1234。当前不进行跨种子显著性推断，不要求另跑100轮稳健性实验。
+
+
 本文件是 [EXPERIMENTS.md](EXPERIMENTS.md) 的 AutoDL/Linux 版命令手册。所有命令均按 Bash 语法书写，可在 AutoDL 终端中直接复制执行。默认项目路径为 `/root/autodl-tmp/Dynamic-Incentive-FedGreen/DIFG`；如果实际上传路径不同，先修改第一段中的 `PROJECT_DIR`。服务器端只运行训练与原始结果保存，所有批量实验命令均加入 `--skip_analysis`；结果下载到本地后再运行分析、统计与绘图脚本。
 
 ## 0. 进入项目目录
@@ -217,7 +220,7 @@ python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
     --seeds 1234 \
     --mechanisms "FedAvg-Random,FedGreen" \
-    --n_rounds 100 \
+    --n_rounds 80 \
     --n_learners 1 \
     --bz 64 \
     --lr 0.05 \
@@ -279,12 +282,12 @@ bash scripts/autodl_s2_main_core.sh
 cd "$PROJECT_DIR"
 mkdir -p server_logs
 chmod +x scripts/autodl_s2_main_core.sh
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4.log 2>&1 &
-echo $! > server_logs/s2_main_core_utility_safe_v4.pid
-tail -f server_logs/s2_main_core_utility_safe_v4.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log 2>&1 &
+echo $! > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.pid
+tail -f server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log
 ```
 
-正式结果包的实验名为 `s2_main_core_utility_safe_v4`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_utility_safe_v4.sh` 只产生 DICFL 的 2 个运行，不能用于 S2 五方法主表；旧 `autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 与 `autodl_s2_main_core_dicfl_stable_v2.sh` 仅用于历史复现或诊断，禁止用于当前主实验。
+正式结果包的实验名为 `s2_main_core_utility_safe_v4_seed1234_r80`。脚本使用 `--skip_analysis`，服务器只保存原始结果；训练完成后将整个时间戳结果包下载到本地，再执行严格分析。`autodl_s2_main_core_dicfl_utility_safe_v4.sh` 只产生 DICFL 的 2 个运行，不能用于 S2 五方法主表；旧 `autodl_s2_main_core_dicfl_theory_aligned_v3.sh` 与 `autodl_s2_main_core_dicfl_stable_v2.sh` 仅用于历史复现或诊断，禁止用于当前主实验。
 
 主实验脚本启用 `--offload_client_models`：客户端模型常驻 CPU，每次仅将当前训练的客户端迁移到 GPU，训练后立即回迁，并由 GPU 全局模型直接完成原有留出集评估。该选项只改变模型存储和设备迁移，不改变客户端总数、采样率、AlexNet、输入尺寸、batch size、学习率、动态宽度、选择机制或碳核算公式。每个运行的 `run_config.json` 会记录此选项；日志还会打印客户端模型的预计 CPU 占用。
 
@@ -298,7 +301,7 @@ python ./run_incentive_benchmark_suite.py \
     --datasets "emnist,cifar10" \
     --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
-    --n_rounds 100 \
+    --n_rounds 80 \
     --n_learners 1 \
     --bz 64 \
     --lr 0.05 \
@@ -315,7 +318,7 @@ python ./run_incentive_benchmark_suite.py \
     --fixed_participation_cost 0 \
     --privacy_opportunity_cost 0 \
     --round_budget 100 \
-    --total_budget 10000 \
+    --total_budget 8000 \
     --carbon_mode periodic \
     --cost_mode uniform \
     --availability_mode uniform \
@@ -343,7 +346,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_core_utility_safe_v4 \
+    --experiment_name s2_main_core_utility_safe_v4_seed1234_r80 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -364,7 +367,7 @@ python ./run_incentive_benchmark_suite.py \
     --datasets "cifar100,femnist" \
     --seeds "1234" \
     --mechanisms "FedAvg-Random,Oort,FedGreen,CAFE,Fair-Incentive-FedGreen" \
-    --n_rounds 100 \
+    --n_rounds 80 \
     --n_learners 1 \
     --bz 64 \
     --lr 0.05 \
@@ -380,7 +383,7 @@ python ./run_incentive_benchmark_suite.py \
     --fixed_participation_cost 0 \
     --privacy_opportunity_cost 0 \
     --round_budget 100 \
-    --total_budget 10000 \
+    --total_budget 8000 \
     --carbon_mode periodic \
     --cost_mode uniform \
     --availability_mode uniform \
@@ -408,7 +411,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_initial_queue 0.1 \
     --max_clients 200 \
     --results_root experiment_results \
-    --experiment_name s2_main_extended_utility_safe_v4 \
+    --experiment_name s2_main_extended_utility_safe_v4_seed1234_r80 \
     --skip_analysis \
     -- \
     --local_steps 1 \
@@ -438,7 +441,7 @@ for rule in fptas rank probability; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --selection_rule "$rule" \
         --utility_guard exact_prune \
@@ -485,7 +488,7 @@ for item in "${cases[@]}"; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
@@ -516,7 +519,7 @@ for ablation in none no_carbon_penalty no_data_reward no_individual_rationality 
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --selection_rule fptas \
         --utility_guard exact_prune \
@@ -548,7 +551,7 @@ for beta in 0.0 0.1 0.3 0.5 0.8; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --incentive_beta "$beta" \
         --platform_carbon_weight 1.0 \
@@ -574,7 +577,7 @@ for alpha in 0.1 0.5 1.0 2.0; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --incentive_alpha "$alpha" \
         --selection_rule fptas \
@@ -602,7 +605,7 @@ for rate in 0.0 0.02 0.05 0.1; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --incentive_gamma 0.0 \
         --min_participation_rate "$rate" \
@@ -625,12 +628,12 @@ done
 ```bash
 cd "$PROJECT_DIR"
 for budget in 50 100 150; do
-    total=$((budget * 100))
+    total=$((budget * 80))
     python ./run_incentive_benchmark_suite.py \
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --round_budget "$budget" \
         --total_budget "$total" \
@@ -659,7 +662,7 @@ for epsilon in 0.05 0.1 0.2; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --fptas_epsilon "$epsilon" \
         --selection_rule fptas \
@@ -687,7 +690,7 @@ for mode in fixed periodic uniform; do
         --datasets "emnist,cifar10" \
         --seeds "1234" \
         --mechanisms "Fair-Incentive-FedGreen" \
-        --n_rounds 100 \
+        --n_rounds 80 \
         --device cuda \
         --carbon_mode "$mode" \
         --selection_rule fptas \
@@ -738,14 +741,14 @@ AutoDL 断开网页终端后，前台进程可能中断。正式长实验建议�
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4.log 2>&1 &
-echo $! > server_logs/s2_main_core_utility_safe_v4.pid
-tail -f server_logs/s2_main_core_utility_safe_v4.log
+nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log 2>&1 &
+echo $! > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.pid
+tail -f server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log
 ```
 
 
 ## 2026-09-07 理论与本地结算审计更新
 
-本次保留固定支付、100轮期限和 Utility-Safe 主机制；不增加外层定价搜索。理论保证与字段映射见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。下载后先依据每个运行的 `artifact_manifest.csv` 核对文件大小和 SHA-256；部分客户端 CSV 不得被用于全周期支付补齐。
+本次保留固定支付和 Utility-Safe 主机制，当前期限为80轮、seed 1234，总预算8000；不增加外层定价搜索。理论保证与字段映射见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。下载后先依据每个运行的 `artifact_manifest.csv` 核对文件大小和 SHA-256；部分客户端 CSV 不得被用于全周期支付补齐。
 
 从 DIFG 目录运行 `python scripts/analyze_s2_theory_aligned_single_seed.py --package <完整结果包路径> --output_dir <新分析目录> --seed 1234 --payment_source client` 执行严格审计。客户端文件暂时不完整时，可显式使用 `--payment_source round`，但必须保留完整且通过清单校验的轮级日志、配置和汇总；该模式仅给出事后结算，不执行客户端资格审计。应从服务器恢复原始客户端明细后再形成完整参与公平或IR证据，不修改原始清单来使损坏文件通过检查。
