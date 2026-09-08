@@ -344,7 +344,7 @@ python ./run_incentive_benchmark_suite.py \
     --cafe_utility_weight 1.0 \
     --cafe_carbon_budget_ratio 0.7 \
     --cafe_initial_queue 0.1 \
-    --max_clients 200 \
+    --max_clients 100 \
     --results_root experiment_results \
     --experiment_name s2_main_core_utility_safe_v4_seed1234_r80 \
     --skip_analysis \
