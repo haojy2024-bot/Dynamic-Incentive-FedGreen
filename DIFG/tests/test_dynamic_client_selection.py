@@ -204,6 +204,14 @@ def test_fjord_aggregator_candidate_to_fptas_selection_path():
     assert unselected_row["payment"] == 0.0
     assert unselected_row["participation_queue_before"] != unselected_row["participation_queue_after"]
     assert unselected_row["eligible"] == 1
+    from utility_accounting import validate_paper_alignment
+    import pandas as pd
+    paper_config = {"incentive_config": vars(config), "paper_alignment": {
+        "version": "original_symbols_20260907", "symbols": config.paper_symbol_parameters(),
+        "carbon_basis": "unscaled_C_i", "contribution_basis": "Q_FL_cumulative"}}
+    assert validate_paper_alignment(paper_config, pd.DataFrame(rows))
+    from run_experiment import _result_fieldnames
+    assert {"theta_i", "a_i", "F_i", "H_i"}.issubset(_result_fieldnames()[1])
 
 
 def test_negative_raw_transfer_is_rejected_before_fptas():

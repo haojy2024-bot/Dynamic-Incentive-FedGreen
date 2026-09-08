@@ -84,6 +84,16 @@ def test_run_artifacts_capture_provenance_data_and_completion(tmp_path):
     assert all(row["sha256"] for row in rows)
 
 
+def test_real_config_persists_original_paper_units(tmp_path):
+    from incentive import IncentiveConfig
+    config = IncentiveConfig(carbon_utility_scale=.005)
+    initialize_run_artifacts(str(tmp_path), _arguments(tmp_path), config, {})
+    payload = json.loads((tmp_path / "run_config.json").read_text(encoding="utf-8"))
+    assert payload["paper_alignment"]["symbols"]["beta"] == .0025
+    assert payload["paper_alignment"]["symbols"]["mu"] == .005
+    assert payload["incentive_config"]["beta"] == .5
+
+
 def _write_indexed_group(group_dir, include_summary=True):
     run_dir = group_dir / "emnist" / "seed1234" / "Incentive-FedGreen" / "run_test"
     run_dir.mkdir(parents=True)

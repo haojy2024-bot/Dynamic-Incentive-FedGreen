@@ -24,6 +24,7 @@ from utility_accounting import build_settled_rounds, verify_run_artifacts, valid
 
 
 DISPLAY_NAMES = {"Fair-Incentive-FedGreen": "DICFL"}
+PLOT_LABELS = {"Oort": "Oort (adapted)", "CAFE": "CAFE (adapted)"}
 METHOD_ORDER = ["FedAvg-Random", "Oort", "FedGreen", "CAFE", "DICFL"]
 COLORS = {
     "FedAvg-Random": "#4C78A8",
@@ -370,40 +371,48 @@ def make_figures(
     plot_global = global_df.copy()
     plot_global["display_method"] = _method_name(plot_global["method"])
 
-    fig, ax = plt.subplots(figsize=(8.2, 4.8))
-    for method in METHOD_ORDER:
-        frame = plot_global[plot_global["display_method"] == method].sort_values("round")
-        ax.plot(frame["round"], frame["accuracy"], label=method, color=COLORS[method], linewidth=1.8)
-    ax.set(xlabel="Communication round", ylabel="Test accuracy", ylim=(0.25, 0.86))
-    ax.grid(alpha=0.2)
-    ax.legend(frameon=False, ncol=2)
-    fig.tight_layout()
-    fig.savefig(figures / "accuracy_curves.png", dpi=220)
-    plt.close(fig)
+    # Never join EMNIST and CIFAR-10 rows into one apparent training trajectory.
+    for (dataset, seed), replicate in plot_global.groupby(["dataset", "seed"], observed=True):
+        suffix = f"{_slug(dataset)}_seed{int(seed)}"
+        fig, ax = plt.subplots(figsize=(8.2, 4.8))
+        for method in METHOD_ORDER:
+            frame = replicate[replicate["display_method"] == method].sort_values("round")
+            if not frame.empty:
+                ax.plot(frame["round"], frame["accuracy"], label=PLOT_LABELS.get(method, method),
+                        color=COLORS[method], linewidth=1.8)
+        ax.set(xlabel="Communication round", ylabel="Test accuracy", ylim=(0, 1))
+        ax.grid(alpha=0.2)
+        ax.legend(frameon=False, ncol=2)
+        fig.tight_layout()
+        fig.savefig(figures / f"accuracy_curves_{suffix}.png", dpi=220)
+        plt.close(fig)
 
-    ordered = method_summary.set_index("method").loc[METHOD_ORDER].reset_index()
-    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.5))
-    axes[0].barh(ordered["method"], ordered["final_accuracy"], color=[COLORS[m] for m in ordered["method"]])
-    axes[0].set(xlabel="Final test accuracy", xlim=(0.74, 0.83))
-    axes[0].grid(axis="x", alpha=0.2)
-    axes[1].barh(ordered["method"], ordered["total_carbon"], color=[COLORS[m] for m in ordered["method"]])
-    axes[1].set(xlabel="Total physical carbon (simulation units)")
-    axes[1].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:.0f}k"))
-    axes[1].grid(axis="x", alpha=0.2)
-    fig.tight_layout()
-    fig.savefig(figures / "accuracy_carbon_comparison.png", dpi=220)
-    plt.close(fig)
+        ordered = method_summary[(method_summary.dataset == dataset) & (method_summary.seed == seed)]
+        ordered = ordered.set_index("method")
+        ordered = ordered.loc[[m for m in METHOD_ORDER if m in ordered.index]].reset_index()
+        labels = ordered["method"].map(lambda m: PLOT_LABELS.get(m, m)).astype(str)
+        fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.5))
+        axes[0].barh(labels, ordered["final_accuracy"], color=[COLORS[m] for m in ordered["method"]])
+        axes[0].set(xlabel="Final test accuracy", xlim=(0, 1))
+        axes[0].grid(axis="x", alpha=0.2)
+        axes[1].barh(labels, ordered["total_carbon"], color=[COLORS[m] for m in ordered["method"]])
+        axes[1].set(xlabel="Total physical carbon (simulation units)")
+        axes[1].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:.0f}k"))
+        axes[1].grid(axis="x", alpha=0.2)
+        fig.tight_layout()
+        fig.savefig(figures / f"accuracy_carbon_comparison_{suffix}.png", dpi=220)
+        plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.8))
-    for _, row in ordered.iterrows():
-        ax.scatter(row["total_carbon"], row["final_accuracy"], s=75, color=COLORS[row["method"]])
-        ax.annotate(row["method"], (row["total_carbon"], row["final_accuracy"]), xytext=(5, 5), textcoords="offset points", fontsize=9)
-    ax.set(xlabel="Total physical carbon (simulation units)", ylabel="Final test accuracy")
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:.0f}k"))
-    ax.grid(alpha=0.2)
-    fig.tight_layout()
-    fig.savefig(figures / "pareto_accuracy_carbon.png", dpi=220)
-    plt.close(fig)
+        fig, ax = plt.subplots(figsize=(6.4, 4.8))
+        for _, row in ordered.iterrows():
+            ax.scatter(row["total_carbon"], row["final_accuracy"], s=75, color=COLORS[row["method"]])
+            ax.annotate(PLOT_LABELS.get(row["method"], row["method"]),
+                        (row["total_carbon"], row["final_accuracy"]), xytext=(5, 5), textcoords="offset points", fontsize=9)
+        ax.set(xlabel="Total physical carbon (simulation units)", ylabel="Final test accuracy")
+        ax.grid(alpha=0.2)
+        fig.tight_layout()
+        fig.savefig(figures / f"pareto_accuracy_carbon_{suffix}.png", dpi=220)
+        plt.close(fig)
 
     utility_source = aligned_rounds[
         [
@@ -444,7 +453,7 @@ def make_figures(
                 color=COLORS[method],
                 linestyle=LINESTYLES[method],
                 linewidth=linewidth,
-                label=method,
+                label=PLOT_LABELS.get(method, method),
                 zorder=zorder,
             )
             axes[1].plot(
@@ -453,7 +462,7 @@ def make_figures(
                 color=COLORS[method],
                 linestyle=LINESTYLES[method],
                 linewidth=linewidth,
-                label=method,
+                label=PLOT_LABELS.get(method, method),
                 zorder=zorder,
             )
         for label, ax in zip(("a", "b"), axes):
@@ -555,7 +564,7 @@ def make_figures(
                     color=COLORS[method],
                     linestyle=LINESTYLES[method],
                     linewidth=linewidth,
-                    label=method,
+                    label=PLOT_LABELS.get(method, method),
                     zorder=zorder,
                 )
             ax.axhline(0, color="#666666", linewidth=0.7, alpha=0.65, zorder=0)

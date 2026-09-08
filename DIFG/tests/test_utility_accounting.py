@@ -33,6 +33,8 @@ def test_complete_client_settlement_matches_round_identity():
     assert a.round_payment_aligned.tolist() == pytest.approx([2.7, .9])
     assert a.platform_utility_aligned.tolist() == pytest.approx(b.platform_utility_aligned.tolist())
     assert not b.client_audit_performed.any()
+    assert not b.paper_symbol_audit_performed.any()
+    assert not a.paper_symbol_audit_performed.any()  # No mapping in historical fixture.
 
 
 @pytest.mark.parametrize("mutation", ["tail", "missing_value", "duplicate", "missing_selected"])

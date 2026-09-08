@@ -63,6 +63,7 @@ def _parameters(config):
 
 
 def validate_round_history(global_df, config, summary):
+    validate_paper_alignment(config)
     if len(summary) != 1:
         raise ValueError("Expected one summary row per run")
     n = int(config["arguments"]["n_rounds"])
@@ -73,16 +74,16 @@ def validate_round_history(global_df, config, summary):
             "carbon_utility_scale", "round_payment", "platform_utility", "platform_carbon_weight"]
     _numbers(global_df, cols, "round history")
     cfg = config["incentive_config"]
-    C = global_df["cumulative_contribution_before"].to_numpy()
+    Q_FL_before = global_df["cumulative_contribution_before"].to_numpy()
     q = global_df["round_contribution"].to_numpy()
     vmax, xi = cfg["platform_value_max"], cfg["saturation_xi"]
     if vmax <= 0 or xi <= 0 or (q < 0).any():
         raise ValueError("Invalid saturating-benefit parameters or contribution")
-    expected_benefit = vmax*(C+q)/(C+q+xi)-vmax*C/(C+xi)
+    expected_benefit = vmax*(Q_FL_before+q)/(Q_FL_before+q+xi)-vmax*Q_FL_before/(Q_FL_before+xi)
     identities = [
         (global_df.carbon_utility_scale, cfg["carbon_utility_scale"], "configured carbon scale"),
         (global_df.platform_carbon_weight, cfg["platform_carbon_weight"], "configured carbon weight"),
-        (C, np.r_[0.0, np.cumsum(q)[:-1]], "cumulative contribution before"),
+        (Q_FL_before, np.r_[0.0, np.cumsum(q)[:-1]], "cumulative contribution before"),
         (global_df.cumulative_contribution, np.cumsum(q), "cumulative contribution"),
         (global_df.model_benefit, expected_benefit, "benefit increment"),
         (global_df.carbon_cost, global_df.total_carbon*global_df.carbon_utility_scale, "carbon scale"),
@@ -93,6 +94,70 @@ def validate_round_history(global_df, config, summary):
     for observed, expected, label in identities:
         if not np.allclose(observed, expected, rtol=1e-9, atol=1e-8):
             raise ValueError(f"Inconsistent {label}")
+
+
+def validate_paper_alignment(config, clients=None):
+    """Audit original Eq. (3), (6), (10), (13), (15) in physical-carbon units.
+
+    Historical packages without the explicit mapping remain readable but do
+    not obtain this additional symbol/response audit retroactively.
+    """
+    mapping = config.get("paper_alignment")
+    if mapping is None:
+        return False
+    if (mapping.get("version") != "original_symbols_20260907"
+            or mapping.get("carbon_basis") != "unscaled_C_i"
+            or mapping.get("contribution_basis") != "Q_FL_cumulative"):
+        raise ValueError("Unknown paper symbol mapping or quantity basis")
+    cfg = config["incentive_config"]
+    base, alpha, beta_code = _parameters(config)
+    scale = cfg["carbon_utility_scale"]
+    expected = {"alpha": alpha, "beta": beta_code*scale,
+                "mu": cfg["platform_carbon_weight"]*scale, "phi": 0., "t_0": base,
+                "V_max": cfg["platform_value_max"], "xi": cfg["saturation_xi"],
+                "nu": cfg["lyapunov_nu"], "p_min": cfg["p_min"], "p_max": cfg["p_max"]}
+    symbols = mapping.get("symbols", {})
+    for symbol, value in expected.items():
+        if symbol not in symbols or not np.isclose(symbols[symbol], value, rtol=1e-12, atol=0):
+            raise ValueError(f"Inconsistent paper symbol {symbol}")
+    if clients is None:
+        return True
+    _numbers(clients, ["available", "selected", "carbon"], "paper availability")
+    if (not clients.available.isin([0, 1]).all()
+            or not clients.selected.isin([0, 1]).all()
+            or (clients.selected > clients.available).any()):
+        raise ValueError("Paper x_i must satisfy binary x_i <= e_i")
+    active = clients[clients.available.eq(1)]
+    _numbers(active, ["theta_i", "g_i", "a_i", "F_i", "H_i", "c_i", "d_i", "p_i",
+                      "candidate_carbon", "candidate_carbon_cost", "candidate_contribution"],
+             "paper candidate quantities")
+    # Eq. (3) includes x_i. Candidates are evaluated conditionally at x_i=1.
+    C_i_if_selected = active.theta_i * active.a_i * active.p_i**2
+    identities = [(active.theta_i, active.g_i, "theta_i legacy alias"),
+                  (active.candidate_carbon, C_i_if_selected, "conditional C_i at x_i=1"),
+                  (active.carbon, active.selected*C_i_if_selected, "C_i=x_i*theta_i*a_i*p_i^2"),
+                  (clients.loc[clients.available.eq(0), "carbon"], 0., "offline C_i=0"),
+                  (active.candidate_carbon_cost, scale*C_i_if_selected, "scaled conditional C_i"),
+                  (active.candidate_contribution, active.d_i*active.p_i, "q_i=d_i*p_i")]
+    incentive = cfg["mechanism"] in {"Incentive-FedGreen", "Fair-Incentive-FedGreen"}
+    if incentive:
+        _numbers(active, ["candidate_payment", "candidate_private_cost", "candidate_utility"], "paper response")
+        T_i = base + alpha*active.d_i*active.p_i-symbols["beta"]*C_i_if_selected
+        K_i = active.c_i*active.p_i**2 + active.F_i + active.H_i
+        identities += [(active.candidate_payment, T_i, "T_i raw transfer"),
+                       (active.candidate_private_cost, K_i, "K_i private cost"),
+                       (active.candidate_utility, T_i-K_i, "U_i=T_i-K_i")]
+        # Eq. (15) applies to the main response, not fixed-width/other ablations.
+        if cfg.get("ablation", "none") == "none":
+            denominator = 2*(symbols["beta"]*active.a_i*active.theta_i+active.c_i)
+            if (denominator <= 0).any():
+                raise ValueError("Main response lacks strict concavity")
+            p_star = (alpha*active.d_i/denominator).clip(cfg["p_min"], cfg["p_max"])
+            identities.append((active.p_i, p_star, "paper Eq. (15) response"))
+    for observed, value, label in identities:
+        if not np.allclose(observed, value, rtol=1e-9, atol=1e-8):
+            raise ValueError(f"Inconsistent {label}")
+    return True
 
 
 def build_settled_rounds(global_df, configs_by_id, *, clients=None, source="client"):
@@ -108,6 +173,7 @@ def build_settled_rounds(global_df, configs_by_id, *, clients=None, source="clie
     if not np.equal(result.selected_clients, np.floor(result.selected_clients)).all() or (result.selected_clients < 0).any():
         raise ValueError("Selected-client counts must be nonnegative integers")
     result["round_payment_aligned"] = np.nan
+    result["paper_symbol_audit_performed"] = False
     for run_id, frame in result.groupby("run_id", sort=False):
         if str(run_id) not in configs_by_id:
             raise ValueError(f"Missing verified configuration for run {run_id}")
@@ -128,6 +194,8 @@ def build_settled_rounds(global_df, configs_by_id, *, clients=None, source="clie
             raise ValueError("Invalid selected flag or duplicate client-round records")
         for run_id, g in result.groupby("run_id"):
             c = clients[clients.run_id.eq(run_id)]
+            audited = validate_paper_alignment(configs_by_id[str(run_id)], c)
+            result.loc[g.index, "paper_symbol_audit_performed"] = audited
             grids = c.groupby("round").client_id.agg(frozenset)
             if set(grids.index) != set(g['round']) or len(set(grids)) != 1:
                 raise ValueError(f"Incomplete client-round coverage for {run_id}")

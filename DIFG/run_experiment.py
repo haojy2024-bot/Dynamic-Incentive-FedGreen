@@ -774,7 +774,7 @@ def _result_fieldnames():
     ]
     client_fields = [
         "round", *metadata_fields, "client_id", "selected", "available", "selection_outcome",
-        "group", "d_i", "g_i", "c_i", "p_i", "candidate_payment", "candidate_utility",
+        "group", "d_i", "g_i", "theta_i", "a_i", "F_i", "H_i", "c_i", "p_i", "candidate_payment", "candidate_utility",
         "candidate_contribution", "candidate_carbon", "candidate_communication_carbon",
         "candidate_computation_carbon", "candidate_carbon_cost", "candidate_private_cost",
         "payment", "utility", "carbon", "communication_carbon", "computation_carbon",

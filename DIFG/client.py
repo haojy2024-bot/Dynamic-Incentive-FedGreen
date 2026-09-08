@@ -208,7 +208,8 @@ class Client(object):
                     beta=self.beta,
                     p_min=self.p_min,
                     p_max=self.p_max,
-                    no_data_reward=True,
+                    # FedGreen uses a unit value proxy, not the no-reward ablation.
+                    no_data_reward=False,
                     no_carbon_penalty=self.no_carbon_penalty,
                     fixed_model_size=self.fixed_model_size
                 )

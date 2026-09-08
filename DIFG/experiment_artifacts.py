@@ -178,6 +178,13 @@ def initialize_run_artifacts(output_dir, args, config, run_info):
         "incentive_config": vars(config).copy(),
         "git": git_snapshot(repo_root),
     }
+    if callable(getattr(config, "paper_symbol_parameters", None)):
+        payload["paper_alignment"] = {
+            "version": "original_symbols_20260907",
+            "symbols": config.paper_symbol_parameters(),
+            "carbon_basis": "unscaled_C_i",
+            "contribution_basis": "Q_FL_cumulative",
+        }
     write_json(os.path.join(output_dir, "run_config.json"), payload)
     _atomic_write_text(
         os.path.join(output_dir, "run_command.txt"),

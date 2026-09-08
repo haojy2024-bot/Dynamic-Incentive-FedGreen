@@ -164,6 +164,26 @@ class IncentiveConfig:
             return min(self.average_budget, self.round_budget)
         return min(self.round_budget, self.total_budget / self.total_rounds)
 
+    def paper_symbol_parameters(self):
+        """Original manuscript symbols; beta/mu price unscaled C_i(t).
+
+        CLI beta and platform_carbon_weight multiply carbon_cost instead.
+        Never apply carbon_utility_scale a second time to these paper values.
+        phi is inactive in Eq. (13), even for archived nonzero gamma settings.
+        """
+        return {
+            "alpha": 0.0 if self.no_data_reward else self.alpha,
+            "beta": 0.0 if self.no_carbon_penalty else self.beta * self.carbon_utility_scale,
+            "mu": self.platform_carbon_weight * self.carbon_utility_scale,
+            "phi": 0.0,
+            "t_0": self.payment_base,
+            "V_max": self.platform_value_max,
+            "xi": self.saturation_xi,
+            "nu": self.lyapunov_nu,
+            "p_min": self.p_min,
+            "p_max": self.p_max,
+        }
+
     @property
     def no_carbon_penalty(self):
         return self.ablation == "no_carbon_penalty"
@@ -224,13 +244,14 @@ def dynamic_training_strength(
     if fixed_model_size:
         return p_max
 
-    d_i = 1.0 if no_data_reward else max(float(data_value), 0.0)
+    d_i = max(float(data_value), 0.0)
+    reward_alpha = 0.0 if no_data_reward else float(alpha)
     beta_i = 0.0 if no_carbon_penalty else float(beta)
     denominator = 2.0 * (beta_i * max(float(carbon_intensity), 0.0) + max(float(private_cost), 0.0))
     if denominator <= 0:
         return p_max
 
-    return clip(alpha * d_i / denominator, p_min, p_max)
+    return clip(reward_alpha * d_i / denominator, p_min, p_max)
 
 
 def carbon_delta(round_idx, client_id, mode="periodic", rng=None):
@@ -257,7 +278,10 @@ def green_payment(data_value, p_i, carbon_intensity, private_cost, selected_coun
     Long-term participation fairness is enforced only by the participation
     deficit queue.  ``selected_count`` and ``config.gamma`` remain in the
     signature solely so archived experiment code can call this function, but
-    neither term is part of the DICFL payment rule.
+    neither term is part of the DICFL payment rule. The legacy argument name
+    ``carbon_intensity`` here means scaled C_i(t), INCLUDING p_i^2; unlike
+    dynamic_training_strength it is not the full-width quadratic coefficient,
+    and unlike the paper theta_i(t) it is not physical carbon intensity.
     """
     reward_data = 0.0 if config.no_data_reward else config.alpha * data_value * p_i
     carbon_penalty = 0.0 if config.no_carbon_penalty else config.beta * carbon_intensity
@@ -306,7 +330,7 @@ def green_scores(records, epsilon=1e-8, fairness_enabled=False):
 
 
 def saturating_benefit(cumulative_contribution, value_max, saturation_xi):
-    """Contribution-proxy value; xi is a saturation scale, not accuracy feedback."""
+    """Eq. (9): B(Q_FL); Q_FL is contribution, never physical carbon C_FL."""
     cumulative_contribution = max(float(cumulative_contribution), 0.0)
     return float(value_max) * cumulative_contribution / (cumulative_contribution + float(saturation_xi))
 
@@ -317,7 +341,7 @@ def marginal_benefit_weight(cumulative_contribution, value_max, saturation_xi):
 
 
 def exact_round_model_benefit(cumulative_contribution, round_contribution, value_max, saturation_xi):
-    """Incremental benefit; sums telescope to B(final C)-B(initial C).
+    """Eq. (12a): B(Q_FL(t))-B(Q_FL(t-1)); empty rounds have zero gain.
 
     Fixed posted-price parameters induce conditional client best responses;
     neither this accounting identity nor the FPTAS implies a leader-price or
@@ -385,7 +409,8 @@ def update_participation_queue(queue, min_rate, eligible, selected):
     """Update fairness debt conditional on current-round eligibility.
 
     Eligibility means the client is available and its conditional response
-    satisfies individual rationality and single-client payment feasibility.
+    satisfies IR, payment feasibility and (when enabled) utility-safe admission.
+    This is not the paper's e_i(t), which denotes availability alone.
     An unavailable or infeasible client therefore cannot accumulate debt for
     service that the mechanism is unable to provide.
     """
@@ -402,13 +427,13 @@ def adaptive_fptas_epsilon(max_epsilon, additive_tolerance, max_items, max_value
     return max(epsilon, 1e-12)
 
 
-def _prune_knapsack_states(states, epsilon=1e-12):
+def _prune_knapsack_states(states):
     """Remove states dominated by a higher-value state with no larger cost."""
     pruned = {}
     best_cost = math.inf
     for value in sorted(states, reverse=True):
         cost, selected = states[value]
-        if cost < best_cost - epsilon:
+        if cost < best_cost:
             pruned[value] = (cost, selected)
             best_cost = cost
     return pruned
@@ -464,11 +489,11 @@ def cardinality_knapsack_fptas(
             current_states = dict(states[selected_count])
             for value, (cost, selected_indices) in previous_states:
                 new_cost = cost + item_cost
-                if new_cost > budget + 1e-12:
+                if new_cost > budget:
                     continue
                 new_value = value + scaled_value
                 incumbent = current_states.get(new_value)
-                if incumbent is None or new_cost < incumbent[0] - 1e-12:
+                if incumbent is None or new_cost < incumbent[0]:
                     current_states[new_value] = (new_cost, selected_indices + (item_idx,))
             states[selected_count] = _prune_knapsack_states(current_states)
 

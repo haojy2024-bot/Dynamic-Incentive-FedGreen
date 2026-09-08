@@ -752,3 +752,12 @@ tail -f server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log
 本次保留固定支付和 Utility-Safe 主机制，当前期限为80轮、seed 1234，总预算8000；不增加外层定价搜索。理论保证与字段映射见 [THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。下载后先依据每个运行的 `artifact_manifest.csv` 核对文件大小和 SHA-256；部分客户端 CSV 不得被用于全周期支付补齐。
 
 从 DIFG 目录运行 `python scripts/analyze_s2_theory_aligned_single_seed.py --package <完整结果包路径> --output_dir <新分析目录> --seed 1234 --payment_source client` 执行严格审计。客户端文件暂时不完整时，可显式使用 `--payment_source round`，但必须保留完整且通过清单校验的轮级日志、配置和汇总；该模式仅给出事后结算，不执行客户端资格审计。应从服务器恢复原始客户端明细后再形成完整参与公平或IR证据，不修改原始清单来使损坏文件通过检查。
+
+
+## 最新原稿符号核验
+
+符号与公式以[用户原稿微调版](<../写作/哈尔滨商业大学 郝峻翊 面向边缘设备网络碳减排目标的联邦学习激励机制研究 (2).docx>)为准，映射见[THEORY_CODE_ALIGNMENT.md](THEORY_CODE_ALIGNMENT.md)。上传时包含incentive.py、aggregator.py、run_experiment.py、experiment_artifacts.py和utility_accounting.py的本轮修改及相应测试。
+
+命令仍传incentive_beta=0.5、platform_carbon_weight=1、carbon_utility_scale=0.005；不要把论文物理碳单位下的β=0.0025、μ=0.005再次直接传入这两个CLI参数，否则会重复换算。新run_config.json应记录paper_alignment，客户端CSV应包含theta_i、a_i、F_i、H_i。现有g_i是theta_i的兼容别名。fptas_additive_tolerance=10不是论文c_app=10。
+
+按上述严格客户端分析命令，除原有支付完整性审计外，还会核验原稿符号恒等式和主机制的响应；轮级模式不能执行这一附加候选审计。正式训练仍为seed 1234、80轮，未增加训练任务。

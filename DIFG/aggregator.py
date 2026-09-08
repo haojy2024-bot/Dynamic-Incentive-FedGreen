@@ -573,6 +573,12 @@ class FjordAggregator(Aggregator):
             client.current_carbon_coefficient = (
                 full_carbon_record["total_carbon"] * config.carbon_utility_scale
             )
+            # Paper a_i is full-width communication + computation energy,
+            # not energyClient (which is only the computation power factor).
+            full_training_energy = (
+                full_carbon_record["communication_energy"]
+                + full_carbon_record["computation_energy"]
+            )
             p_i = client.selectgreen_p()
             p_squared = p_i ** 2
             communication_carbon = full_carbon_record["communication_carbon"] * p_squared
@@ -628,6 +634,7 @@ class FjordAggregator(Aggregator):
                 "p_i": p_i,
                 "data_value": client.data_value,
                 "carbon_intensity": client.carbonIntensity,
+                "a_i": full_training_energy,
                 "private_cost": client.private_cost,
                 "fixed_participation_cost": fixed_participation_cost,
                 "privacy_opportunity_cost": privacy_opportunity_cost,
@@ -1190,6 +1197,10 @@ class FjordAggregator(Aggregator):
                 "group": client.carbon_group,
                 "d_i": client.data_value,
                 "g_i": client.carbonIntensity,
+                "theta_i": client.carbonIntensity,  # Paper theta_i(t); g_i is a legacy alias.
+                "a_i": record.get("a_i"),  # Undefined here for offline clients.
+                "F_i": getattr(client, "fixed_participation_cost", 0.0),
+                "H_i": getattr(client, "privacy_opportunity_cost", 0.0),
                 "c_i": client.private_cost,
                 "p_i": record.get("p_i"),
                 "candidate_payment": record.get("payment"),
