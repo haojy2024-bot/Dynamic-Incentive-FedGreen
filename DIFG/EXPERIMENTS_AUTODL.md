@@ -281,7 +281,6 @@ bash scripts/autodl_s2_main_core.sh
 ```bash
 cd "$PROJECT_DIR"
 mkdir -p server_logs
-chmod +x scripts/autodl_s2_main_core.sh
 nohup bash scripts/autodl_s2_main_core.sh > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log 2>&1 &
 echo $! > server_logs/s2_main_core_utility_safe_v4_seed1234_r80.pid
 tail -f server_logs/s2_main_core_utility_safe_v4_seed1234_r80.log
